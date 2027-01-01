@@ -176,7 +176,7 @@ jobs:
             node "$GITHUB_WORKSPACE/auditor/src/cli.ts" --subject "$GITHUB_WORKSPACE/subject" --raw raw --out out
           if [ "$PRIVATE_RUN" = "true" ]; then
             {
-              echo "> **Private run.** Nothing was signed and nothing was published. These results prove nothing to anyone else."
+              echo "> **Private run.** Nothing was signed and nothing left GitHub. This summary and the run's files can be seen by anyone who can read this repository. These results prove nothing to anyone else."
               echo "> To publish, remove the \`CLOSEDPROOF_PRIVATE\` variable from this repository's settings and run again."
               echo
             } >> "$GITHUB_STEP_SUMMARY"

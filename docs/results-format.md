@@ -65,7 +65,7 @@ The result is unsure when there is no pnpm lockfile, when the lockfile version i
 
 ## Private runs
 
-If the calling repository has a variable named `CLOSEDPROOF_PRIVATE` set to anything but `false`, the run is private. Every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing is published. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
+If the calling repository has a variable named `CLOSEDPROOF_PRIVATE` set to anything but `false`, the run is private. Every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing leaves GitHub. The summary and files stay on the run page, where anyone who can read the repository can see them. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
 
 Private and public runs share one count of run numbers, so a vendor that ran in private first will have gaps before its first published result.
 
