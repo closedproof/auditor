@@ -14,6 +14,11 @@ Add this workflow to the repository you want audited. Pin the auditor to a full 
 name: Closed Proof
 on:
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign this run to the public log
+        type: boolean
+        default: true
   push:
     tags: ['v*']
 permissions: {}
@@ -23,6 +28,8 @@ jobs:
       contents: read
       id-token: write
     uses: closedproof/auditor/.github/workflows/audit.yml@<40 character commit hash>
+    with:
+      sign: ${{ github.event_name != 'workflow_dispatch' || inputs.sign }}
 ```
 
 Each run leaves two artifacts:
@@ -38,15 +45,9 @@ Each run signs its results to the public Sigstore log, from the first one. That 
 
 Signing does not show anyone what was found. The summary and both files stay on the run page, where only people who can read the repository can see them, until you hand them to someone. The log entry cannot be removed. It records your repository's name and that it is private, the branch and the commit, the name of your workflow and its file, which run it was and the time, and a hash of the results that cannot be guessed.
 
-If you do not want that record, turn signing off in your workflow file before the first run:
+To try a run without that record, start it by hand from the Actions tab and untick "Sign this run to the public log". The run does every check but signs nothing, and proves nothing to anyone else.
 
-```yaml
-    uses: closedproof/auditor/.github/workflows/audit.yml@<40 character commit hash>
-    with:
-      sign: false
-```
-
-Runs then do every check but sign nothing, and prove nothing to anyone else. Remove those two lines to start signing.
+To never sign, write `sign: false` in the workflow file in place of the `sign:` line above.
 
 ## What it checks
 
