@@ -34,11 +34,14 @@ function acceptedFingerprints(ignoreFile: string | null): Set<string> {
  * The vendor may accept a finding, but never silently: gitleaks is run without the
  * vendor's ignore file, and the findings that file covers are counted here so the
  * number can be published.
+ *
+ * `unreadMerges` is what `git rev-list --min-parents=3` printed for the audited
+ * commit: empty when every merge could be read, null when git could not say.
  */
-export function checkSecrets(input: ScannerInput & { ignoreFile: string | null }): CheckOutcome {
+export function checkSecrets(input: ScannerInput & { ignoreFile: string | null; unreadMerges: string | null }): CheckOutcome {
   const didNotFinish = () => outcome('error', 'The scanner did not finish', input.version, 0, 0, []);
   // gitleaks runs with --exit-code 0, so any other code means it broke.
-  if (input.exitCode !== 0 || input.json === null) return didNotFinish();
+  if (input.exitCode !== 0 || input.json === null || input.unreadMerges === null) return didNotFinish();
 
   let findings: Finding[];
   try {
@@ -64,7 +67,13 @@ export function checkSecrets(input: ScannerInput & { ignoreFile: string | null }
 
   const found = details.length;
   const accepted = details.filter((d) => d.accepted).length;
-  if (found === 0) return outcome('pass', 'None found', input.version, 0, 0, details);
   const summary = accepted > 0 ? `${found} found, ${accepted} accepted by the vendor` : `${found} found`;
-  return outcome(found - accepted === 0 ? 'pass' : 'fail', summary, input.version, found, accepted, details);
+  if (found - accepted > 0) return outcome('fail', summary, input.version, found, accepted, details);
+  // Git shows what was added by hand inside a merge of two branches, but not of
+  // three or more, so a secret could sit there unseen.
+  if (input.unreadMerges.trim() !== '') {
+    const unread = 'The history has a merge of three or more branches, which the scanner cannot read';
+    return outcome('unsure', unread, input.version, found, accepted, details);
+  }
+  return outcome('pass', found === 0 ? 'None found' : summary, input.version, found, accepted, details);
 }

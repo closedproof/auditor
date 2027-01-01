@@ -13,11 +13,14 @@ interface Detail extends NotAudited {
 const PUBLIC_REGISTRY = 'https://registry.npmjs.org';
 const SUPPORTED_LOCKFILE_VERSIONS = ['9.0'];
 const DEPENDENCY_GROUPS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const;
+// Every key pnpm writes for a workspace package. Any other key is not understood,
+// and a dependency could sit under it unseen.
+const IMPORTER_KEYS: readonly string[] = [...DEPENDENCY_GROUPS, 'dependenciesMeta', 'publishDirectory'];
 const SETTINGS_FILES = ['pnpm-lock.yaml', '.npmrc', 'pnpm-workspace.yaml'];
 
 /**
- * Two paths that a Mac or Windows machine would treat as the same folder compare
- * equal here, so a symlink cannot be missed by spelling its name another way.
+ * Two names that a Mac or Windows machine would treat as the same file compare
+ * equal here, so a settings file cannot be missed by spelling its name another way.
  */
 // Lower, upper, then lower again folds letters such as the long s and both sharp s forms.
 const samePathKey = (path: string) => path.normalize('NFC').toLowerCase().toUpperCase().toLowerCase().normalize('NFC');
@@ -89,18 +92,17 @@ function outsidePackages(packages: Record<string, unknown>): Detail[] {
 }
 
 /**
- * A linked or file dependency never appears under "packages". It is inside the
- * audited commit only if its folder is inside the repository.
+ * A workspace package, or a linked or file dependency, is part of the audited
+ * commit only when git's own list has a package.json for that folder as an
+ * ordinary file. A folder that is ignored by git, reached through a symlink,
+ * outside the repository, or on another drive is not in that list.
  */
-function linkedFromOutside(importers: Record<string, unknown>, packages: Record<string, unknown>, symlinks: Set<string>): Detail[] {
+function linkedFromOutside(importers: Record<string, unknown>, packages: Record<string, unknown>, files: Set<string>): Detail[] {
   const outside: Detail[] = [];
-  // A folder reached through a symlink can point anywhere on the vendor's machine.
-  const throughSymlink = (target: string) => {
-    const parts = samePathKey(target).split('/');
-    return parts.some((_, i) => symlinks.has(parts.slice(0, i + 1).join('/')));
-  };
+  const inCommit = (folder: string) => files.has(posix.normalize(posix.join(folder, 'package.json')));
   for (const [importer, entry] of Object.entries(importers)) {
-    if (!isMapping(entry)) throw new Unreadable();
+    if (!isMapping(entry) || Object.keys(entry).some((key) => !IMPORTER_KEYS.includes(key))) throw new Unreadable();
+    if (!inCommit(importer)) outside.push({ kind: 'path', name: importer, source: importer });
     for (const group of DEPENDENCY_GROUPS) {
       const deps = entry[group];
       if (deps === undefined) continue;
@@ -115,17 +117,14 @@ function linkedFromOutside(importers: Record<string, unknown>, packages: Record<
           if (!Object.hasOwn(packages, `${name}@${plain}`) && !Object.hasOwn(packages, plain)) throw new Unreadable();
           continue;
         }
-        const target = posix.normalize(posix.join(importer, link[1]!));
-        if (posix.isAbsolute(link[1]!) || target === '..' || target.startsWith('../') || throughSymlink(target)) {
-          outside.push({ kind: 'path', name, source: safeSource(version) });
-        }
+        if (!inCommit(posix.join(importer, link[1]!))) outside.push({ kind: 'path', name, source: safeSource(version) });
       }
     }
   }
   return outside;
 }
 
-function readLockfile(pnpmLock: string, symlinks: Set<string>): { outside: Detail[]; supported: boolean } {
+function readLockfile(pnpmLock: string, files: Set<string>): { outside: Detail[]; supported: boolean } {
   let lock: unknown;
   try {
     lock = parse(pnpmLock);
@@ -138,32 +137,41 @@ function readLockfile(pnpmLock: string, symlinks: Set<string>): { outside: Detai
   const importers = lock.importers ?? {};
   const packages = lock.packages ?? {};
   if (!isMapping(importers) || !isMapping(packages)) throw new Unreadable();
-  return { outside: [...outsidePackages(packages), ...linkedFromOutside(importers, packages, symlinks)], supported: true };
+  return { outside: [...outsidePackages(packages), ...linkedFromOutside(importers, packages, files)], supported: true };
+}
+
+interface Tree {
+  /** Paths of ordinary files. */
+  files: Set<string>;
+  /** Paths of symlinks. */
+  symlinks: Set<string>;
+  modules: Detail[];
+  /** Entries such as ".NPMRC": a settings file on a Mac or Windows machine, but not the file the auditor reads. */
+  lookalikes: string[];
 }
 
 /**
- * Reads the output of `git ls-tree -r -z HEAD` and keeps the submodules (mode
- * 160000) and symlinks (mode 120000). Git decides what is a submodule or a
- * symlink, not a file the vendor writes. The -z form ends each entry with a NUL
- * and never puts a path in quotes, so every name arrives exactly as committed.
+ * Reads the output of `git ls-tree -r -z HEAD`. Git decides what is a file, a
+ * submodule (mode 160000) or a symlink (mode 120000), not a file the vendor
+ * writes. The -z form ends each entry with a NUL and never puts a path in
+ * quotes, so every name arrives exactly as committed.
  */
-function readTreeEntries(treeEntries: string): { modules: Detail[]; symlinks: Set<string>; lookalikes: string[] } {
-  const modules: Detail[] = [];
-  const symlinks = new Set<string>();
-  // A file such as ".NPMRC" is a settings file on a Mac or Windows machine, but
-  // is not the file the auditor reads.
-  const lookalikes: string[] = [];
+function readTreeEntries(treeEntries: string): Tree {
+  const tree: Tree = { files: new Set(), symlinks: new Set(), modules: [], lookalikes: [] };
   const settingsKeys = new Map(SETTINGS_FILES.map((name) => [samePathKey(name), name]));
   if (treeEntries !== '' && !treeEntries.endsWith('\0')) throw new Unreadable();
   for (const record of treeEntries.split('\0').slice(0, -1)) {
     const m = record.match(/^(\d{6}) (blob|commit) ([0-9a-f]{40,64})\t([\s\S]+)$/);
     if (!m) throw new Unreadable();
-    if (m[1] === '120000') symlinks.add(samePathKey(m[4]!));
-    else if (m[1] === '160000') modules.push({ kind: 'submodule', name: m[4]!, source: m[3]! });
-    const settingsName = settingsKeys.get(samePathKey(m[4]!));
-    if (settingsName !== undefined && settingsName !== m[4]) lookalikes.push(m[4]!);
+    const [, mode, , hash, path] = m as unknown as [string, string, string, string, string];
+    if (mode === '120000') tree.symlinks.add(path);
+    else if (mode === '160000') tree.modules.push({ kind: 'submodule', name: path, source: hash });
+    else if (mode === '100644' || mode === '100755') tree.files.add(path);
+    else throw new Unreadable();
+    const settingsName = settingsKeys.get(samePathKey(path));
+    if (settingsName !== undefined && settingsName !== path) tree.lookalikes.push(path);
   }
-  return { modules, symlinks, lookalikes };
+  return tree;
 }
 
 const unquote = (text: string) => text.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
@@ -227,7 +235,7 @@ export function checkOutsideCode(input: {
   npmrc: string | null;
   pnpmWorkspace: string | null;
 }): CheckOutcome {
-  let tree: ReturnType<typeof readTreeEntries>;
+  let tree: Tree;
   try {
     if (input.treeEntries === null) throw new Unreadable();
     tree = readTreeEntries(input.treeEntries);
@@ -237,7 +245,7 @@ export function checkOutsideCode(input: {
   // The auditor reads these files as they sit in the checkout. A symlink could
   // show it one file and show the vendor's own machine another, so a symlinked
   // file is not read at all. Everything else is still checked.
-  const isLinked = (name: string) => tree.symlinks.has(samePathKey(name));
+  const isLinked = (name: string) => tree.symlinks.has(name);
   const unlessLinked = (name: string, text: string | null) => (isLinked(name) ? null : text);
   const pnpmLock = unlessLinked('pnpm-lock.yaml', input.pnpmLock);
   const pnpmWorkspace = unlessLinked('pnpm-workspace.yaml', input.pnpmWorkspace);
@@ -245,7 +253,7 @@ export function checkOutsideCode(input: {
   let lock = { outside: [] as Detail[], supported: true };
   if (pnpmLock !== null) {
     try {
-      lock = readLockfile(pnpmLock, tree.symlinks);
+      lock = readLockfile(pnpmLock, tree.files);
     } catch {
       return outcome('error', 'The lockfile could not be read', []);
     }

@@ -35,7 +35,7 @@ export interface ScannerInput {
 export interface RunMeta {
   auditor: { repository: string; commit: string };
   subject: { repository: string; commit: string; tree: string };
-  run: { id: string; attempt: number; event: string; callerWorkflow: string; createdAt: string };
+  run: { id: string; number: number; attempt: number; event: string; callerWorkflow: string; createdAt: string };
 }
 
 /** The public results file. This is the file that gets signed. */

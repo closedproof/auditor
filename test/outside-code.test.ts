@@ -9,12 +9,17 @@ const clean = fixture('pnpm-lock-clean.yaml');
 // so a vendor cannot hide a submodule with an oddly written .gitmodules file.
 const gitlink = '160000 commit 0123456789abcdef0123456789abcdef01234567\tvendor/sync-engine\0';
 
+const HASH = '0123456789abcdef0123456789abcdef01234567';
+const fileAt = (path: string) => `100644 blob ${HASH}\t${path}\0`;
+const symlinkAt = (path: string) => `120000 blob ${HASH}\t${path}\0`;
+const rootPackage = fileAt('package.json');
+
 type Input = Parameters<typeof checkOutsideCode>[0];
 const run = (input: Partial<Input>) =>
   checkOutsideCode({ pnpmLock: clean, treeEntries: '', npmrc: null, pnpmWorkspace: null, ...input });
 
 test('lists packages and submodules that come from outside, and fails', () => {
-  const o = run({ pnpmLock: outside, treeEntries: gitlink });
+  const o = run({ pnpmLock: outside, treeEntries: rootPackage + gitlink });
   expect(o.check).toMatchObject({
     id: 'code/outside-code',
     kind: 'rule',
@@ -104,17 +109,59 @@ test('only a plain registry entry counts as from the registry', () => {
   expect(run({ pnpmLock: `lockfileVersion: '9.0'\npackages:\n  thing@1.0.0: {}\n` }).notAudited[0]?.kind).toBe('tarball');
 });
 
+const linked = (version: string, importer = '.') =>
+  `lockfileVersion: '9.0'\nimporters:\n  ${importer}:\n    dependencies:\n      shared:\n        specifier: ${version}\n        version: ${version}\n`;
+const appAndShared = fileAt('packages/app/package.json') + fileAt('packages/shared/package.json');
+
 test('a linked folder outside the repository is outside code', () => {
-  const lock = (version: string, importer = '.') =>
-    `lockfileVersion: '9.0'\nimporters:\n  ${importer}:\n    dependencies:\n      shared:\n        specifier: ${version}\n        version: ${version}\n`;
-  expect(run({ pnpmLock: lock('link:../shared') })).toMatchObject({
+  expect(run({ pnpmLock: linked('link:../shared'), treeEntries: rootPackage })).toMatchObject({
     check: { result: 'fail', summary: '1 package comes from outside' },
     notAudited: [{ kind: 'path', name: 'shared' }],
   });
-  expect(run({ pnpmLock: lock('file:/opt/shared') }).check.result).toBe('fail');
-  expect(run({ pnpmLock: lock('link:../../../shared', 'packages/app') }).check.result).toBe('fail');
-  expect(run({ pnpmLock: lock('link:../shared', 'packages/app') }).check.result).toBe('pass');
-  expect(run({ pnpmLock: lock('link:packages/shared') }).check.result).toBe('pass');
+  expect(run({ pnpmLock: linked('file:/opt/shared'), treeEntries: rootPackage }).check.result).toBe('fail');
+  expect(run({ pnpmLock: linked('link:../../../shared', 'packages/app'), treeEntries: appAndShared }).check.result).toBe('fail');
+  expect(run({ pnpmLock: linked('link:D:/libs/shared'), treeEntries: rootPackage }).check.result).toBe('fail');
+  expect(run({ pnpmLock: linked('link:..\\shared', 'packages/app'), treeEntries: appAndShared }).check.result).toBe('fail');
+});
+
+test('a linked folder counts as inside only when its package.json is in the audited commit', () => {
+  expect(run({ pnpmLock: linked('link:../shared', 'packages/app'), treeEntries: appAndShared }).check.result).toBe('pass');
+  expect(run({ pnpmLock: linked('link:packages/shared'), treeEntries: rootPackage + appAndShared }).check.result).toBe('pass');
+  // The folder is on the vendor's build machine but was never committed.
+  expect(run({ pnpmLock: linked('link:private-lib'), treeEntries: rootPackage })).toMatchObject({
+    check: { result: 'fail', summary: '1 package comes from outside' },
+    notAudited: [{ kind: 'path', name: 'shared' }],
+  });
+  // Its package.json is a symlink, so the real file is somewhere else.
+  const throughLink = rootPackage + symlinkAt('packages/shared/package.json');
+  expect(run({ pnpmLock: linked('link:packages/shared'), treeEntries: throughLink }).check.result).toBe('fail');
+  // The folder itself is a symlink.
+  expect(run({ pnpmLock: linked('link:packages/shared'), treeEntries: rootPackage + symlinkAt('packages/shared') }).check.result).toBe('fail');
+});
+
+test('a workspace package that is not in the audited commit is outside code', () => {
+  const lock = `lockfileVersion: '9.0'\nimporters:\n  .: {}\n  packages/hidden: {}\n`;
+  expect(run({ pnpmLock: lock, treeEntries: rootPackage })).toMatchObject({
+    check: { result: 'fail', summary: '1 package comes from outside' },
+    notAudited: [{ kind: 'path', name: 'packages/hidden' }],
+  });
+  expect(run({ pnpmLock: lock, treeEntries: rootPackage + fileAt('packages/hidden/package.json') }).check.result).toBe('pass');
+});
+
+test('a key in a workspace package entry that is not understood is an error', () => {
+  const lock = (key: string) => `lockfileVersion: '9.0'\nimporters:\n  .:\n    ${key}: {}\n`;
+  expect(run({ pnpmLock: lock('surprise'), treeEntries: rootPackage }).check).toMatchObject({
+    result: 'error',
+    summary: 'The lockfile could not be read',
+  });
+  expect(run({ pnpmLock: lock('"<<"'), treeEntries: rootPackage }).check.result).toBe('error');
+  expect(run({ pnpmLock: lock('dependenciesMeta'), treeEntries: rootPackage }).check.result).toBe('pass');
+});
+
+test('a symlink named like a settings file in another case does not stop the real file being read', () => {
+  const o = run({ pnpmLock: outside, treeEntries: rootPackage + symlinkAt('PNPM-LOCK.YAML') });
+  expect(o.check).toMatchObject({ result: 'fail', summary: '2 packages come from outside' });
+  expect(run({ treeEntries: symlinkAt('PNPM-LOCK.YAML') }).check.result).toBe('unsure');
 });
 
 test('a lockfile version that is not understood is unsure', () => {
@@ -149,7 +196,7 @@ test('registry settings in the workspace file are not read yet, so the check is 
 });
 
 test('everything found is listed together', () => {
-  const o = run({ pnpmLock: outside, treeEntries: gitlink, npmrc: '@acme:registry=https://npm.acme.example/\n' });
+  const o = run({ pnpmLock: outside, treeEntries: rootPackage + gitlink, npmrc: '@acme:registry=https://npm.acme.example/\n' });
   expect(o.check.summary).toBe('2 packages, 1 submodule and 1 registry come from outside');
 });
 
@@ -175,8 +222,8 @@ test('a dependency with no entry saying where it comes from is an error', () => 
   const lock = (packages: string) =>
     `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      thing:\n        specifier: ^1.0.0\n        version: 1.0.0(peer@2.0.0)\n      other:\n        specifier: npm:renamed@3.0.0\n        version: renamed@3.0.0\npackages:\n${packages}`;
   const entry = (key: string) => `  ${key}:\n    resolution: {integrity: sha512-abc}\n`;
-  expect(run({ pnpmLock: lock(entry('thing@1.0.0') + entry('renamed@3.0.0')) }).check.result).toBe('pass');
-  expect(run({ pnpmLock: lock(entry('renamed@3.0.0')) }).check).toMatchObject({
+  expect(run({ pnpmLock: lock(entry('thing@1.0.0') + entry('renamed@3.0.0')), treeEntries: rootPackage }).check.result).toBe('pass');
+  expect(run({ pnpmLock: lock(entry('renamed@3.0.0')), treeEntries: rootPackage }).check).toMatchObject({
     result: 'error',
     summary: 'The lockfile could not be read',
   });
@@ -184,7 +231,7 @@ test('a dependency with no entry saying where it comes from is an error', () => 
 
 test("the auditor's own lockfile is read without trouble", () => {
   const own = readFileSync(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
-  expect(run({ pnpmLock: own }).check).toMatchObject({ result: 'pass', summary: 'None' });
+  expect(run({ pnpmLock: own, treeEntries: rootPackage }).check).toMatchObject({ result: 'pass', summary: 'None' });
 });
 
 test('registry settings in the workspace file are found however the key is written', () => {
@@ -193,18 +240,6 @@ test('registry settings in the workspace file are found however the key is writt
   expect(unsure('settings:\n  registry: https://npm.acme.example\n')).toBe('unsure');
   expect(unsure('packages: [unclosed')).toBe('unsure');
   expect(unsure('packages:\n  - registry-tools\n')).toBe('pass');
-});
-
-test('a link to a folder inside the repository that is really a symlink is outside code', () => {
-  const lock = (target: string) =>
-    `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      shared:\n        specifier: link:${target}\n        version: link:${target}\n`;
-  const symlink = (path: string) => `120000 blob 0123456789abcdef0123456789abcdef01234567\t${path}\0`;
-  expect(run({ pnpmLock: lock('packages/shared'), treeEntries: symlink('packages/shared') })).toMatchObject({
-    check: { result: 'fail', summary: '1 package comes from outside', counts: { submodules: 0 } },
-    notAudited: [{ kind: 'path', name: 'shared' }],
-  });
-  expect(run({ pnpmLock: lock('vendor/lib'), treeEntries: symlink('vendor') }).check.result).toBe('fail');
-  expect(run({ pnpmLock: lock('packages/shared'), treeEntries: symlink('docs/latest') }).check.result).toBe('pass');
 });
 
 test('addresses are recorded without any sign-in details', () => {
@@ -219,10 +254,6 @@ test('addresses are recorded without any sign-in details', () => {
   expect(JSON.stringify(o)).not.toContain('tok3n');
 });
 
-const HASH = '0123456789abcdef0123456789abcdef01234567';
-const linkTo = (target: string) =>
-  `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      shared:\n        specifier: link:${target}\n        version: link:${target}\n`;
-const symlinkAt = (path: string) => `120000 blob ${HASH}\t${path}\0`;
 
 test('the whole list from git is read, and ordinary files in it are ignored', () => {
   const whole = `100644 blob ${HASH}\tREADME.md\0${gitlink}100755 blob ${HASH}\tbin/run\0`;
@@ -235,14 +266,6 @@ test('a list that is not in the form asked of git is an error', () => {
   const byLine = `160000 commit ${HASH}\tvendor/sync-engine\n`;
   expect(run({ treeEntries: byLine }).check.result).toBe('error');
   expect(run({ treeEntries: `100644 blob ${HASH}\tREADME.md\0half a record` }).check.result).toBe('error');
-});
-
-test('a symlink is seen whatever letters are in its name', () => {
-  const fails = (target: string, symlink: string) =>
-    expect(run({ pnpmLock: linkTo(target), treeEntries: symlinkAt(symlink) }).check.result).toBe('fail');
-  fails('packages/sh\u00e4red', 'packages/sh\u00e4red');
-  fails('packages/sh\u00e4red', 'packages/sha\u0308red');
-  fails('packages/shared', 'Packages/Shared');
 });
 
 test('a settings file that is a symlink is not followed, so the check is unsure', () => {
@@ -296,12 +319,3 @@ test('a settings file named in another case is not read, so the check is unsure'
   expect(run({ treeEntries: file('.npmrc') + file('docs/.NPMRC') }).check.result).toBe('pass');
 });
 
-test('a symlink is seen when its name differs only in letters that fold together', () => {
-  const fails = (target: string, symlink: string) =>
-    expect(run({ pnpmLock: linkTo(target), treeEntries: symlinkAt(symlink) }).check.result).toBe('fail');
-  fails('packages/stra\u00dfe', 'packages/STRASSE');
-  fails('packages/shared', 'packages/\u017fhared');
-  fails('packages/stra\u1e9ee', 'packages/stra\u00dfe');
-  fails('packages/stra\u1e9ee', 'packages/strasse');
-  fails('packages/\u03bb\u03cc\u03b3\u03bf\u03c3', 'packages/\u03bb\u03cc\u03b3\u03bf\u03c2');
-});

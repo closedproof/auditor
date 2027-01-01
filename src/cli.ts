@@ -12,6 +12,7 @@ const REQUIRED_ENV = [
   'GITHUB_REPOSITORY',
   'GITHUB_SHA',
   'GITHUB_RUN_ID',
+  'GITHUB_RUN_NUMBER',
   'GITHUB_RUN_ATTEMPT',
   'GITHUB_EVENT_NAME',
   'GITHUB_WORKFLOW_REF',
@@ -64,7 +65,11 @@ export function main(argv: string[], env: Record<string, string | undefined>): n
 
   const outcomes = [
     checkVulnerabilities(scannerInput(raw, 'osv')),
-    checkSecrets({ ...scannerInput(raw, 'gitleaks'), ignoreFile: readOrNull(join(raw, 'vendor-gitleaksignore')) }),
+    checkSecrets({
+      ...scannerInput(raw, 'gitleaks'),
+      ignoreFile: readOrNull(join(raw, 'vendor-gitleaksignore')),
+      unreadMerges: readOrNull(join(raw, 'unread-merges.txt')),
+    }),
     checkOutsideCode({
       pnpmLock: readOrNull(join(subject, 'pnpm-lock.yaml')),
       treeEntries: readOrNull(join(raw, 'tree.txt')),
@@ -78,6 +83,7 @@ export function main(argv: string[], env: Record<string, string | undefined>): n
       subject: { repository: value('GITHUB_REPOSITORY'), commit: value('SUBJECT_COMMIT'), tree: value('SUBJECT_TREE') },
       run: {
         id: value('GITHUB_RUN_ID'),
+        number: Number(value('GITHUB_RUN_NUMBER')),
         attempt: Number(value('GITHUB_RUN_ATTEMPT')),
         event: value('GITHUB_EVENT_NAME'),
         callerWorkflow: value('GITHUB_WORKFLOW_REF'),

@@ -13,6 +13,7 @@ const env = {
   GITHUB_REPOSITORY: 'acme/notes',
   GITHUB_SHA: 'b'.repeat(40),
   GITHUB_RUN_ID: '42',
+  GITHUB_RUN_NUMBER: '7',
   GITHUB_RUN_ATTEMPT: '2',
   GITHUB_EVENT_NAME: 'push',
   GITHUB_WORKFLOW_REF: 'acme/notes/.github/workflows/closedproof.yml@refs/heads/main',
@@ -45,7 +46,8 @@ function fakeProduct() {
   writeFileSync(join(raw, 'gitleaks.exit'), '0\n');
   writeFileSync(join(raw, 'gitleaks.version'), '8.30.1\n');
   copyFileSync(join(fixtures, 'pnpm-lock-outside.yaml'), join(subject, 'pnpm-lock.yaml'));
-  writeFileSync(join(raw, 'tree.txt'), gitlink);
+  writeFileSync(join(raw, 'tree.txt'), `100644 blob 0123456789abcdef0123456789abcdef01234567\tpackage.json\0${gitlink}`);
+  writeFileSync(join(raw, 'unread-merges.txt'), '');
 }
 
 test('writes the three files for the fake product', () => {
@@ -56,6 +58,7 @@ test('writes the three files for the fake product', () => {
   expect(r.checks[0].tool).toEqual({ name: 'osv-scanner', version: '2.8.1' });
   expect(r.run).toEqual({
     id: '42',
+    number: 7,
     attempt: 2,
     event: 'push',
     callerWorkflow: env.GITHUB_WORKFLOW_REF,
@@ -113,4 +116,12 @@ test('each run gives the report a different random value', () => {
   const second = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).nonce;
   expect(first).toMatch(/^[0-9a-f]{64}$/);
   expect(second).not.toBe(first);
+});
+
+test('a merge the scanner cannot read is passed on to the secrets check', () => {
+  fakeProduct();
+  writeFileSync(join(raw, 'gitleaks.json'), '[]');
+  writeFileSync(join(raw, 'unread-merges.txt'), `${'2'.repeat(40)}\n`);
+  expect(main(args(), env)).toBe(0);
+  expect(results().checks[1].result).toBe('unsure');
 });

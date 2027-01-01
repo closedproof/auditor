@@ -144,10 +144,16 @@ jobs:
             --report-format json --report-path "$raw/gitleaks.json" --exit-code 0 subject
           echo $? > "$raw/gitleaks.exit"
 
+          # --remerge-diff only works for a merge of two branches. If the history has a
+          # merge of three or more, say so, and the secrets check reports it. No file
+          # is left if git fails.
+          git -C subject rev-list --min-parents=3 --max-count=1 "$subject_commit" > "$raw/unread-merges.txt" || rm -f "$raw/unread-merges.txt"
+
           # --config stops the vendor's own settings file being used, and --no-ignore
-          # stops a .gitignore entry hiding a committed lockfile.
+          # stops a .gitignore entry hiding a committed lockfile. --no-call-analysis
+          # matters most: without it the scanner hands any Go code to the Go compiler.
           echo "$OSV_SCANNER_VERSION" > "$raw/osv.version"
-          scan "$RUNNER_TEMP/bin/osv-scanner" scan source --recursive --no-ignore \
+          scan "$RUNNER_TEMP/bin/osv-scanner" scan source --recursive --no-ignore --no-call-analysis=all \
             --config auditor/config/osv-scanner.toml \
             --format json --output-file "$raw/osv.json" subject
           echo $? > "$raw/osv.exit"

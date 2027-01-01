@@ -15,6 +15,7 @@ const meta: RunMeta = {
   subject: { repository: 'acme/notes', commit: 'b'.repeat(40), tree: 'c'.repeat(40) },
   run: {
     id: '42',
+    number: 7,
     attempt: 1,
     event: 'push',
     callerWorkflow: 'acme/notes/.github/workflows/closedproof.yml@refs/tags/v1.4.0',
@@ -23,8 +24,13 @@ const meta: RunMeta = {
 };
 const outcomes = [
   checkVulnerabilities({ json: fixture('osv-fake-product.json'), exitCode: 1, version: '2.8.1' }),
-  checkSecrets({ json: fixture('gitleaks-fake-product.json'), exitCode: 0, version: '8.30.1', ignoreFile: null }),
-  checkOutsideCode({ pnpmLock: fixture('pnpm-lock-outside.yaml'), treeEntries: '', npmrc: null, pnpmWorkspace: null }),
+  checkSecrets({ json: fixture('gitleaks-fake-product.json'), exitCode: 0, version: '8.30.1', ignoreFile: null, unreadMerges: '' }),
+  checkOutsideCode({
+    pnpmLock: fixture('pnpm-lock-outside.yaml'),
+    treeEntries: `100644 blob ${'0'.repeat(40)}\tpackage.json\0`,
+    npmrc: null,
+    pnpmWorkspace: null,
+  }),
 ];
 
 test('results carry the run, the checks in order, and the outside sources', () => {
