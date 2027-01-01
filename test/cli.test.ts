@@ -90,6 +90,7 @@ test('the lockfile at the top of the repository says which findings are developm
   const lock = {
     lockfileVersion: '9.0',
     importers: { '.': { dependencies: { lodash: at('4.17.20') }, devDependencies: { minimist: at('1.2.5') } } },
+    packages: { 'lodash@4.17.20': { resolution: { integrity: 'sha512-x' } }, 'minimist@1.2.5': { resolution: { integrity: 'sha512-x' } } },
     snapshots: { 'lodash@4.17.20': {}, 'minimist@1.2.5': {} },
   };
   writeFileSync(join(subject, 'pnpm-lock.yaml'), stringify(lock));
