@@ -1,0 +1,72 @@
+# Spike: proves that a public workflow can be called from a private repository in
+# another organisation, sign a result file to the public Sigstore log, and be
+# verified afterwards with stock cosign. It audits nothing yet.
+name: Audit (spike)
+
+on:
+  workflow_call:
+    secrets:
+      spike_secret:
+        description: A test value, to prove named secrets reach this workflow across organisations.
+        required: false
+
+permissions: {}
+
+jobs:
+  audit:
+    # The runner is chosen here, not by the caller, so a caller cannot move the
+    # audit onto a machine it controls.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # In a called workflow this checks out the calling repository at the commit
+      # the run was started for.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write the result file
+        env:
+          SPIKE_SECRET: ${{ secrets.spike_secret }}
+        run: |
+          set -euo pipefail
+          if [ -n "${SPIKE_SECRET:-}" ]; then
+            received=true
+            digest=$(printf '%s' "$SPIKE_SECRET" | sha256sum | cut -d' ' -f1)
+          else
+            received=false
+            digest=""
+          fi
+          jq -n \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg commit "$(git rev-parse HEAD)" \
+            --arg tree "$(git rev-parse 'HEAD^{tree}')" \
+            --arg run "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg auditor "$GITHUB_WORKFLOW_REF" \
+            --argjson secretReceived "$received" \
+            --arg secretSha256 "$digest" \
+            '{spike: true, repository: $repository, commit: $commit, tree: $tree, run: $run, attempt: $attempt, callerWorkflow: $auditor, secretReceived: $secretReceived, secretSha256: $secretSha256, checks: []}' \
+            > "$RUNNER_TEMP/results.json"
+          cat "$RUNNER_TEMP/results.json"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the result file to the public log
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          cosign version
+          cosign sign-blob --yes --bundle results.sigstore.json results.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: closedproof-results
+          path: |
+            ${{ runner.temp }}/results.json
+            ${{ runner.temp }}/results.sigstore.json
+          if-no-files-found: error
+          retention-days: 7
