@@ -7,8 +7,12 @@ const committed = `100644 blob ${HASH}\tpnpm-lock.yaml\0`;
 const dep = (version: string) => ({ specifier: version, version });
 
 /** A lockfile in the shape pnpm writes: what each folder asks for, and what each package pulls in. */
-const lockfile = (importers: Record<string, unknown>, snapshots: Record<string, unknown>, lockfileVersion = '9.0') =>
-  stringify({ lockfileVersion, importers, snapshots });
+const lockfile = (
+  importers: Record<string, unknown>,
+  snapshots: Record<string, unknown>,
+  lockfileVersion = '9.0',
+  packages: Record<string, unknown> = {},
+) => stringify({ lockfileVersion, importers, packages, snapshots });
 
 const product = lockfile(
   { '.': { dependencies: { app: dep('1.0.0') }, devDependencies: { builder: dep('2.0.0') } } },
@@ -35,7 +39,11 @@ test('optional dependencies count as shipped', () => {
 
 test('a package shipped by any folder of the workspace is not development-only', () => {
   const lock = lockfile(
-    { '.': { devDependencies: { tool: dep('1.0.0') } }, 'packages/app': { dependencies: { tool: dep('1.0.0'), lib: dep('link:../lib') } } },
+    {
+      '.': { devDependencies: { tool: dep('1.0.0') } },
+      'packages/app': { dependencies: { tool: dep('1.0.0'), lib: dep('link:../lib') } },
+      'packages/lib': {},
+    },
     { 'tool@1.0.0': {} },
   );
   expect(developmentOnlyPackages(lock, committed)).toEqual(new Set());
@@ -68,6 +76,35 @@ test('a reference that cannot be followed means nothing is called development-on
     'app@1.0.0': { dependencies: { missing: '9.9.9' } },
     'builder@2.0.0': {},
   });
+  expect(developmentOnlyPackages(lock, committed)).toBeNull();
+});
+
+test('a package that nothing asks for is not called development-only', () => {
+  // A lockfile edited by hand could list a shipped package and leave it out of every folder's dependencies.
+  const lock = lockfile({ '.': { devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {}, 'orphan@1.0.0': {} });
+  expect(developmentOnlyPackages(lock, committed)).toEqual(new Set(['builder@2.0.0']));
+});
+
+test('a package shipped from a download address is known by its real version', () => {
+  // The scanner reports both entries as "lib 7.0.0", so the shipped one must not be missed.
+  const lock = lockfile(
+    { '.': { dependencies: { lib: dep('https://example.com/lib-7.0.0.tgz') }, devDependencies: { builder: dep('2.0.0') } } },
+    { 'lib@https://example.com/lib-7.0.0.tgz': {}, 'builder@2.0.0': { dependencies: { lib: '7.0.0' } }, 'lib@7.0.0': {} },
+    '9.0',
+    { 'lib@https://example.com/lib-7.0.0.tgz': { version: '7.0.0' } },
+  );
+  expect(developmentOnlyPackages(lock, committed)).toEqual(new Set(['builder@2.0.0']));
+});
+
+test.each([
+  ['a package from a download address with no version recorded', lockfile(
+    { '.': { dependencies: { lib: dep('https://example.com/lib-7.0.0.tgz') } } },
+    { 'lib@https://example.com/lib-7.0.0.tgz': {} },
+  )],
+  ['a dependency group pnpm does not write', lockfile({ '.': { shippedDependencies: { app: dep('1.0.0') }, devDependencies: { builder: dep('2.0.0') } } }, { 'app@1.0.0': {}, 'builder@2.0.0': {} })],
+  ['a link to a folder that is not part of the workspace', lockfile({ '.': { dependencies: { lib: dep('link:../elsewhere') }, devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {} })],
+  ['a link inside a package', lockfile({ '.': { dependencies: { app: dep('1.0.0') } } }, { 'app@1.0.0': { dependencies: { lib: 'link:../lib' } } })],
+])('%s means nothing is called development-only', (_name, lock) => {
   expect(developmentOnlyPackages(lock, committed)).toBeNull();
 });
 

@@ -49,11 +49,11 @@ Runs osv-scanner over every dependency file in the repository and counts known v
 
 A vendor accepts a vulnerability in their own `osv-scanner.toml` files. The severity counts are of everything found, and `counts.accepted` says how many of those the vendor accepted.
 
-Findings in build and test tools are counted apart, in `counts.developmentOnly`. A package is development-only when the pnpm lockfile at the top of the repository shows it is reached only through `devDependencies`, and no other dependency file lists it. Each finding is counted in one place: accepted, development-only, or neither.
+Findings in build and test tools are counted apart, in `counts.developmentOnly`. A package is development-only when the pnpm lockfile at the top of the repository shows that a `devDependencies` entry pulls it in and nothing shipped does, and no other dependency file lists it. A package in the lockfile that nothing asks for counts in full. Each finding is counted in one place: accepted, development-only, or neither.
 
 Only a finding that is neither accepted nor development-only fails the check. When there are findings but none of those, the result is `accepted`, never `pass`.
 
-Development-only is the vendor's own labelling, read from their package files. The auditor cannot see what a build really puts in the product, and some products ship code they list under `devDependencies`. So the count is always published, and a reader can weigh it. If the lockfile is missing, is not an ordinary file in the audited commit, or has a reference the auditor cannot follow, nothing is counted as development-only.
+Development-only is the vendor's own labelling, read from their package files. The auditor cannot see what a build really puts in the product, and some products ship code they list under `devDependencies`. So the count is always published, and a reader can weigh it. If the lockfile is missing, is not an ordinary file in the audited commit, or has anything in it the auditor cannot follow (a link to a folder outside the workspace, for example), nothing is counted as development-only.
 
 In both runs a `.gitignore` entry does not hide a committed file, and the scanner's call analysis is turned off, because it would hand the vendor's code to a compiler.
 

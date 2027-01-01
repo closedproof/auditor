@@ -1,9 +1,12 @@
+import { posix } from 'node:path';
 import { parse } from 'yaml';
 
 /** The one lockfile that can mark a package development-only: the one at the top of the repository. */
 export const DEVELOPMENT_ONLY_LOCKFILE = 'pnpm-lock.yaml';
 const SUPPORTED_LOCKFILE_VERSION = '9.0';
 const SHIPPED_GROUPS = ['dependencies', 'optionalDependencies'] as const;
+// The same keys the outside code check allows in a folder's entry.
+const IMPORTER_KEYS = ['dependencies', 'devDependencies', 'optionalDependencies', 'dependenciesMeta', 'publishDirectory'];
 
 /** Thrown for a lockfile whose shape is not what pnpm writes. */
 class Unreadable extends Error {}
@@ -21,7 +24,7 @@ const withoutPeers = (key: string) => (key.includes('(') ? key.slice(0, key.inde
 
 /**
  * The packages ("name@version") in the pnpm lockfile at the top of the repository
- * that nothing shipped pulls in: they are reached only through devDependencies.
+ * that a devDependency pulls in and nothing shipped does.
  *
  * This is the vendor's own statement, read from their package files. The auditor
  * cannot see what a build really puts in the product, so these findings are
@@ -29,7 +32,7 @@ const withoutPeers = (key: string) => (key.includes('(') ? key.slice(0, key.inde
  *
  * Null means the lockfile cannot say, and then nothing is called development-only:
  * no lockfile, one the auditor does not read, one that is not an ordinary file in
- * the audited commit, or one with a reference that cannot be followed.
+ * the audited commit, or one with anything in it that cannot be followed.
  */
 export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: string | null): Set<string> | null {
   if (pnpmLock === null || treeEntries === null) return null;
@@ -41,48 +44,86 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
     const lock: unknown = parse(pnpmLock);
     if (!isMapping(lock) || String(lock.lockfileVersion) !== SUPPORTED_LOCKFILE_VERSION) return null;
     if (!isMapping(lock.importers) || !isMapping(lock.snapshots)) return null;
+    const importers = lock.importers;
     const snapshots = lock.snapshots;
+    const packages = mapping(lock.packages);
 
-    /** The lockfile entry a dependency points at, or null for a folder of the workspace. */
-    const entryFor = (name: string, version: unknown): string | null => {
+    /**
+     * The lockfile entry a dependency points at, or null for a folder of the workspace,
+     * whose own dependencies are read from the list of folders. `folder` is the folder
+     * asking, or null when a package is asking.
+     */
+    const entryFor = (name: string, version: unknown, folder: string | null): string | null => {
       if (typeof version !== 'string') throw new Unreadable();
-      // A folder of the workspace. Its own dependencies are in the list of folders.
-      if (version.startsWith('link:')) return null;
+      if (version.startsWith('link:')) {
+        // A link that does not lead to a folder of the workspace leads to code this
+        // lockfile says nothing about.
+        if (folder === null) throw new Unreadable();
+        if (!Object.hasOwn(importers, posix.normalize(posix.join(folder, version.slice('link:'.length))))) throw new Unreadable();
+        return null;
+      }
       if (Object.hasOwn(snapshots, `${name}@${version}`)) return `${name}@${version}`;
       // Installed under another name: the version is then the real "name@version".
       if (Object.hasOwn(snapshots, version)) return version;
       throw new Unreadable();
     };
 
-    const toVisit: string[] = [];
-    for (const importer of Object.values(lock.importers)) {
-      if (!isMapping(importer)) throw new Unreadable();
-      mapping(importer.devDependencies);
-      for (const group of SHIPPED_GROUPS) {
-        for (const [name, dependency] of Object.entries(mapping(importer[group]))) {
-          if (!isMapping(dependency)) throw new Unreadable();
-          const entry = entryFor(name, dependency.version);
-          if (entry !== null) toVisit.push(entry);
+    /** Every lockfile entry reached from the given dependency groups of every folder. */
+    const reachedFrom = (groups: readonly string[]): Set<string> => {
+      const toVisit: string[] = [];
+      for (const [folder, importer] of Object.entries(importers)) {
+        if (!isMapping(importer)) throw new Unreadable();
+        for (const group of groups) {
+          for (const [name, dependency] of Object.entries(mapping(importer[group]))) {
+            if (!isMapping(dependency)) throw new Unreadable();
+            const entry = entryFor(name, dependency.version, folder);
+            if (entry !== null) toVisit.push(entry);
+          }
         }
       }
-    }
-
-    const shipped = new Set<string>();
-    for (let entry = toVisit.pop(); entry !== undefined; entry = toVisit.pop()) {
-      if (shipped.has(entry)) continue;
-      shipped.add(entry);
-      const snapshot = snapshots[entry];
-      if (!isMapping(snapshot)) throw new Unreadable();
-      for (const group of SHIPPED_GROUPS) {
-        for (const [name, version] of Object.entries(mapping(snapshot[group]))) {
-          const next = entryFor(name, version);
-          if (next !== null) toVisit.push(next);
+      const reached = new Set<string>();
+      for (let entry = toVisit.pop(); entry !== undefined; entry = toVisit.pop()) {
+        if (reached.has(entry)) continue;
+        reached.add(entry);
+        const snapshot = snapshots[entry];
+        if (!isMapping(snapshot)) throw new Unreadable();
+        for (const group of SHIPPED_GROUPS) {
+          for (const [name, version] of Object.entries(mapping(snapshot[group]))) {
+            const next = entryFor(name, version, null);
+            if (next !== null) toVisit.push(next);
+          }
         }
       }
+      return reached;
+    };
+
+    /**
+     * The "name@version" the scanner reports for a lockfile entry. An entry fetched
+     * from a git repository or a download address is keyed by that address, and its
+     * real version is recorded beside it.
+     */
+    const reportedAs = (entry: string): string => {
+      const key = withoutPeers(entry);
+      const at = key.indexOf('@', 1);
+      if (at === -1) throw new Unreadable();
+      const inKey = key.slice(at + 1);
+      const details = Object.hasOwn(packages, key) ? packages[key] : undefined;
+      const recorded = isMapping(details) ? details.version : undefined;
+      if (typeof recorded === 'string') return `${key.slice(0, at)}@${recorded}`;
+      if (recorded !== undefined || /[:/]/.test(inKey)) throw new Unreadable();
+      return `${key.slice(0, at)}@${inKey}`;
+    };
+
+    // A folder entry with a key pnpm does not write could hold dependencies that are never followed here.
+    for (const importer of Object.values(importers)) {
+      if (!isMapping(importer) || Object.keys(importer).some((key) => !IMPORTER_KEYS.includes(key))) throw new Unreadable();
     }
 
-    const shippedPackages = new Set([...shipped].map(withoutPeers));
-    return new Set(Object.keys(snapshots).map(withoutPeers).filter((key) => !shippedPackages.has(key)));
+    const shipped = new Set([...reachedFrom(SHIPPED_GROUPS)].map(reportedAs));
+    // Only what a devDependency pulls in can be development-only. A package that
+    // nothing asks for is not: a lockfile edited by hand could hide a shipped one that way.
+    const development = [...reachedFrom(['devDependencies'])].map(reportedAs);
+    return new Set(development.filter((name) => !shipped.has(name)));
   } catch {
     return null;
   }
