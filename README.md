@@ -27,16 +27,16 @@ jobs:
 
 Each run leaves two artifacts:
 
-- `closedproof-results`: the public results file and its signature.
+- `closedproof-results`: the public results file, and its signature once you publish.
 - `closedproof-private-report`: where each finding is. This one stays with you.
 
 A failing check never fails your workflow run. The audit reports, it does not block.
 
-## Try it in private first
+## Private until you publish
 
-Every run is public unless you say otherwise: it signs its results to the public Sigstore log, and that cannot be undone. The log entry does not say what was found, but it does name your repository and the commit.
+A run is private until you say otherwise. It does every check and leaves the summary and both files on the run page, but signs nothing. The summary and files can be seen by anyone who can read the repository, and by no one else.
 
-To run without publishing anything, add a variable named `CLOSEDPROOF_PRIVATE` with the value `true` to the repository (Settings, then Secrets and variables, then Actions, then Variables) before the first run. A private run does every check and gives you the same summary and private report, but signs nothing. The summary and files stay on the run page, where anyone who can read the repository can see them. Fix what it finds, delete the variable, and the next run is public.
+When you are ready to publish, add a variable named `CLOSEDPROOF_PUBLISH` with the value `true` to the repository (Settings, then Secrets and variables, then Actions, then Variables). From then on each run signs its results to the public Sigstore log. That cannot be undone: the log entry does not say what was found, but it names your repository and the commit for good.
 
 ## What it checks
 

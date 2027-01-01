@@ -63,11 +63,11 @@ Git submodules, as git itself lists them, are also listed in `notAudited` and co
 
 The result is unsure when there is no pnpm lockfile, when the lockfile version is one the auditor does not read, when `.npmrc` has a line the auditor cannot read, when `pnpm-workspace.yaml` has registry settings, or when one of those three files is a symlink or has a twin whose name differs only by case.
 
-## Private runs
+## Private and published runs
 
-If the calling repository has a variable named `CLOSEDPROOF_PRIVATE` set to anything but `false`, the run is private. Every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing leaves GitHub. The summary and files stay on the run page, where anyone who can read the repository can see them. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
+A run is private unless the calling repository has a variable named `CLOSEDPROOF_PUBLISH` set to exactly `true`. In a private run every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing leaves GitHub. The summary and files stay on the run page, where anyone who can read the repository can see them. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
 
-Private and public runs share one count of run numbers, so a vendor that ran in private first will have gaps before its first published result.
+Private and published runs share one count of run numbers, so a gap between two published results does not by itself mean a result was hidden.
 
 ## How to check a result
 
