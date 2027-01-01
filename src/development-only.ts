@@ -50,11 +50,22 @@ function mapping(value: unknown): Record<string, unknown> {
  * not something pnpm writes, and are refused so that no two readers can split a
  * key differently.
  */
-function splitKey(entry: string): { key: string; name: string; version: string } {
-  const m = entry.match(/^((@?[^@()\s]+)@([^()\s]+))(\(.*\))?$/);
+function splitKey(entry: string): { key: string; name: string; version: string; hasPeers: boolean } {
+  const open = entry.indexOf('(');
+  const key = open === -1 ? entry : entry.slice(0, open);
+  const m = key.match(/^(@?[^@()\s]+)@([^()\s]+)$/);
   if (!m) throw new Unreadable();
-  const [, key, name, version] = m as unknown as [string, string, string, string];
-  return { key, name, version };
+  // What follows must be bracketed groups and nothing else, each one closed, up to the end.
+  let depth = 0;
+  for (const character of open === -1 ? '' : entry.slice(open)) {
+    if (character === '(') depth += 1;
+    else if (character === ')') depth -= 1;
+    else if (depth === 0) throw new Unreadable();
+    if (depth < 0) throw new Unreadable();
+  }
+  if (depth !== 0) throw new Unreadable();
+  const [, name, version] = m as unknown as [string, string, string];
+  return { key, name, version, hasPeers: open !== -1 };
 }
 
 /**
@@ -134,32 +145,36 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
     };
 
     /**
-     * The "name@version" the scanner reports for a lockfile entry. An entry fetched
-     * from a git repository or a download address is keyed by that address, and its
-     * real version is recorded beside it.
+     * The "name@version" the scanner reports for each described package. A package
+     * fetched from a git repository or a download address is keyed by that address,
+     * and its real version is recorded beside it.
+     *
+     * Every description is checked, reached or not, so it does not matter which one
+     * another reader pairs with an entry. Anything that disagrees with its own key
+     * could make the scanner and this reader see two different packages.
      */
-    const reportedAs = (entry: string): string => {
-      const { key, name, version: inKey } = splitKey(entry);
-      // Every package that is reached must be described.
-      const recorded = Object.hasOwn(packages, key) ? packages[key] : undefined;
-      if (!isMapping(recorded)) throw new Unreadable();
-      // The entry may repeat its name and give its version. Anything that disagrees
-      // with the key could make the scanner and this reader see two different packages.
-      if (recorded.name !== undefined && recorded.name !== name) throw new Unreadable();
+    const reportedNames = new Map<string, string>();
+    for (const [key, described] of Object.entries(packages)) {
+      const { name, version: inKey, hasPeers } = splitKey(key);
+      if (hasPeers || !isMapping(described) || Object.keys(described).some((field) => !PACKAGE_KEYS.includes(field))) throw new Unreadable();
+      if (described.name !== undefined && described.name !== name) throw new Unreadable();
       const fromAddress = /[:/]/.test(inKey);
-      if (recorded.version === undefined) {
+      if (described.version === undefined) {
         if (fromAddress) throw new Unreadable();
-        return `${name}@${inKey}`;
+        reportedNames.set(key, key);
+        continue;
       }
-      if (typeof recorded.version !== 'string' || !/^[0-9A-Za-z.+_-]+$/.test(recorded.version)) throw new Unreadable();
-      if (!fromAddress && recorded.version !== inKey) throw new Unreadable();
-      return `${name}@${recorded.version}`;
+      if (typeof described.version !== 'string' || !/^[0-9A-Za-z.+_-]+$/.test(described.version)) throw new Unreadable();
+      if (!fromAddress && described.version !== inKey) throw new Unreadable();
+      reportedNames.set(key, `${name}@${described.version}`);
+    }
+    // Every package that is reached must be described.
+    const reportedAs = (entry: string): string => {
+      const reported = reportedNames.get(splitKey(entry).key);
+      if (reported === undefined) throw new Unreadable();
+      return reported;
     };
 
-    // Checked for every description, reached or not, so it does not matter which one another reader pairs with an entry.
-    for (const described of Object.values(packages)) {
-      if (!isMapping(described) || Object.keys(described).some((field) => !PACKAGE_KEYS.includes(field))) throw new Unreadable();
-    }
     // A folder entry with a key pnpm does not write could hold dependencies that are never followed here.
     for (const importer of Object.values(importers)) {
       if (!isMapping(importer) || Object.keys(importer).some((key) => !IMPORTER_KEYS.includes(key))) throw new Unreadable();
