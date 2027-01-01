@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { checkOutsideCode } from './checks/outside-code.ts';
 import { checkSecrets } from './checks/secrets.ts';
 import { checkVulnerabilities } from './checks/vulnerabilities.ts';
@@ -64,10 +64,14 @@ export function main(argv: string[], env: Record<string, string | undefined>): n
   }
 
   const outcomes = [
-    checkVulnerabilities(scannerInput(raw, 'osv')),
+    checkVulnerabilities({
+      ...scannerInput(raw, 'osv'),
+      vendorJson: readOrNull(join(raw, 'osv-vendor.json')),
+      root: resolve(subject),
+    }),
     checkSecrets({
       ...scannerInput(raw, 'gitleaks'),
-      ignoreFile: readOrNull(join(raw, 'vendor-gitleaksignore')),
+      vendorJson: readOrNull(join(raw, 'gitleaks-vendor.json')),
       unreadMerges: readOrNull(join(raw, 'unread-merges.txt')),
     }),
     checkOutsideCode({
