@@ -61,9 +61,9 @@ test('no pnpm lockfile is unsure', () => {
   });
 });
 
-test('a submodule is listed as not audited but does not change the result', () => {
+test('a submodule is listed as not audited, and makes a clean result unsure, not a fail', () => {
   expect(run({ treeEntries: gitlink })).toMatchObject({
-    check: { result: 'pass', summary: 'None. 1 submodule not audited', counts: { packages: 0, submodules: 1, registries: 0 } },
+    check: { result: 'unsure', summary: 'None. 1 submodule not audited', counts: { packages: 0, submodules: 1, registries: 0 } },
     notAudited: [{ kind: 'submodule', name: 'vendor/sync-engine' }],
   });
   const two = gitlink + gitlink.replace('sync-engine', 'docs');
@@ -263,7 +263,7 @@ test('addresses are recorded without any sign-in details', () => {
 
 test('the whole list from git is read, and ordinary files in it are ignored', () => {
   const whole = `100644 blob ${HASH}\tREADME.md\0${gitlink}100755 blob ${HASH}\tbin/run\0`;
-  expect(run({ treeEntries: whole }).check).toMatchObject({ result: 'pass', summary: 'None. 1 submodule not audited' });
+  expect(run({ treeEntries: whole }).check).toMatchObject({ result: 'unsure', summary: 'None. 1 submodule not audited' });
   expect(run({ treeEntries: `100644 blob ${HASH}\tREADME.md\0` }).check.result).toBe('pass');
   expect(run({ treeEntries: symlinkAt('docs/line\nbreak') }).check.result).toBe('pass');
 });

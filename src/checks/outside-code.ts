@@ -271,8 +271,9 @@ export function checkOutsideCode(input: {
   }
   const npmrc = readNpmrc(unlessLinked('.npmrc', input.npmrc) ?? '');
 
-  // A submodule is always listed as not audited, but does not by itself fail the
-  // check: many hold documents or test data, and the auditor cannot yet tell.
+  // A submodule is always listed as not audited. It does not fail the check by
+  // itself, because many hold documents or test data, but the auditor cannot yet
+  // tell, so it never lets the check pass either.
   const failing = [...lock.outside, ...npmrc.registries];
   const modules = tree.modules.length;
   const noted = (summary: string) =>
@@ -297,5 +298,7 @@ export function checkOutsideCode(input: {
   if (pnpmWorkspace !== null && workspaceSetsRegistry(pnpmWorkspace)) {
     return outcome('unsure', 'Registry settings in pnpm-workspace.yaml are not read yet', tree.modules);
   }
-  return outcome('pass', noted('None'), tree.modules);
+  // Nothing else was found, but what is in a submodule was not read.
+  if (modules > 0) return outcome('unsure', noted('None'), tree.modules);
+  return outcome('pass', 'None', []);
 }

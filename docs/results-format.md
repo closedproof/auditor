@@ -59,7 +59,7 @@ Looks for code the product depends on that does not come from the audited commit
 
 Anything found is a fail, and is listed by name in `notAudited`.
 
-Git submodules, as git itself lists them, are also listed in `notAudited` and counted in `counts.submodules`, and the summary says how many there are. A submodule does not change the result by itself: many hold documents or test data, and the auditor cannot yet read them to tell. A reader who sees one listed should ask the vendor what is in it.
+Git submodules, as git itself lists them, are also listed in `notAudited` and counted in `counts.submodules`, and the summary says how many there are. A submodule does not fail the check by itself, because many hold documents or test data. But the auditor cannot yet read one to tell, so when nothing else is found the result is unsure, not pass. A reader who sees one listed should ask the vendor what is in it.
 
 The result is unsure when there is no pnpm lockfile, when the lockfile version is one the auditor does not read, when `.npmrc` has a line the auditor cannot read, when `pnpm-workspace.yaml` has registry settings, or when one of those three files is a symlink or has a twin whose name differs only by case.
 
