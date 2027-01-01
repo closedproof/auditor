@@ -7,7 +7,7 @@ import { main } from '../src/cli.ts';
 import type { Check } from '../src/types.ts';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
-const gitlink = '160000 commit 0123456789abcdef0123456789abcdef01234567\tvendor/sync-engine\n';
+const gitlink = '160000 commit 0123456789abcdef0123456789abcdef01234567\tvendor/sync-engine\0';
 
 const env = {
   GITHUB_REPOSITORY: 'acme/notes',

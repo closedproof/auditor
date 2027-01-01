@@ -111,15 +111,14 @@ jobs:
           echo "SUBJECT_TREE=$(git -C subject rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
           # The scanners read the vendor's files, so they are started without the
-          # values that would let a process ask GitHub for a signing identity.
+          # values used to ask GitHub for a signing identity. This is a small extra
+          # hurdle, not a sandbox: see "Limits of this version" in docs/results-format.md.
           scan() { env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_RESULTS_URL "$@"; }
 
-          # Git itself lists the submodules (mode 160000) and symlinks (mode 120000), so a
-          # vendor cannot hide one with an oddly written .gitmodules file, or pass off a
-          # symlink as a folder. No file is written if git fails.
-          if git -C subject ls-tree -r HEAD > "$RUNNER_TEMP/tree-all.txt"; then
-            grep -E '^(160000|120000) ' "$RUNNER_TEMP/tree-all.txt" > "$raw/tree.txt" || true
-          fi
+          # Git itself lists every file with its type, so a vendor cannot hide a submodule
+          # with an oddly written .gitmodules file, or pass off a symlink as a folder.
+          # -z keeps every path exactly as committed. No file is left if git fails.
+          git -C subject ls-tree -r -z HEAD > "$raw/tree.txt" || rm -f "$raw/tree.txt"
 
           # A .gitattributes line such as "secrets.pem -diff" makes git leave a file's
           # contents out of the history the secret scanner reads. This file outranks

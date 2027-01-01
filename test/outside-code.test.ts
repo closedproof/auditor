@@ -7,7 +7,7 @@ const outside = fixture('pnpm-lock-outside.yaml');
 const clean = fixture('pnpm-lock-clean.yaml');
 // What `git ls-tree -r HEAD` prints for a submodule. Git itself says what is one,
 // so a vendor cannot hide a submodule with an oddly written .gitmodules file.
-const gitlink = '160000 commit 0123456789abcdef0123456789abcdef01234567\tvendor/sync-engine\n';
+const gitlink = '160000 commit 0123456789abcdef0123456789abcdef01234567\tvendor/sync-engine\0';
 
 type Input = Parameters<typeof checkOutsideCode>[0];
 const run = (input: Partial<Input>) =>
@@ -198,7 +198,7 @@ test('registry settings in the workspace file are found however the key is writt
 test('a link to a folder inside the repository that is really a symlink is outside code', () => {
   const lock = (target: string) =>
     `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      shared:\n        specifier: link:${target}\n        version: link:${target}\n`;
-  const symlink = (path: string) => `120000 blob 0123456789abcdef0123456789abcdef01234567\t${path}\n`;
+  const symlink = (path: string) => `120000 blob 0123456789abcdef0123456789abcdef01234567\t${path}\0`;
   expect(run({ pnpmLock: lock('packages/shared'), treeEntries: symlink('packages/shared') })).toMatchObject({
     check: { result: 'fail', summary: '1 package comes from outside', counts: { submodules: 0 } },
     notAudited: [{ kind: 'path', name: 'shared' }],
@@ -217,4 +217,56 @@ test('addresses are recorded without any sign-in details', () => {
     { kind: 'registry', name: 'default registry', source: 'https://npm.acme.example/path' },
   ]);
   expect(JSON.stringify(o)).not.toContain('tok3n');
+});
+
+const HASH = '0123456789abcdef0123456789abcdef01234567';
+const linkTo = (target: string) =>
+  `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      shared:\n        specifier: link:${target}\n        version: link:${target}\n`;
+const symlinkAt = (path: string) => `120000 blob ${HASH}\t${path}\0`;
+
+test('the whole list from git is read, and ordinary files in it are ignored', () => {
+  const whole = `100644 blob ${HASH}\tREADME.md\0${gitlink}100755 blob ${HASH}\tbin/run\0`;
+  expect(run({ treeEntries: whole }).check).toMatchObject({ result: 'fail', summary: '1 submodule comes from outside' });
+  expect(run({ treeEntries: `100644 blob ${HASH}\tREADME.md\0` }).check.result).toBe('pass');
+  expect(run({ treeEntries: symlinkAt('docs/line\nbreak') }).check.result).toBe('pass');
+});
+
+test('a list that is not in the form asked of git is an error', () => {
+  const byLine = `160000 commit ${HASH}\tvendor/sync-engine\n`;
+  expect(run({ treeEntries: byLine }).check.result).toBe('error');
+  expect(run({ treeEntries: `100644 blob ${HASH}\tREADME.md\0half a record` }).check.result).toBe('error');
+});
+
+test('a symlink is seen whatever letters are in its name', () => {
+  const fails = (target: string, symlink: string) =>
+    expect(run({ pnpmLock: linkTo(target), treeEntries: symlinkAt(symlink) }).check.result).toBe('fail');
+  fails('packages/sh\u00e4red', 'packages/sh\u00e4red');
+  fails('packages/sh\u00e4red', 'packages/sha\u0308red');
+  fails('packages/shared', 'Packages/Shared');
+});
+
+test('a settings file that is a symlink is not followed, so the check is unsure', () => {
+  for (const name of ['pnpm-lock.yaml', '.npmrc', 'pnpm-workspace.yaml']) {
+    expect(run({ treeEntries: symlinkAt(name) }).check).toMatchObject({
+      result: 'unsure',
+      summary: `${name} is a symlink, which is not followed`,
+    });
+  }
+  expect(run({ treeEntries: symlinkAt('docs/.npmrc') }).check.result).toBe('pass');
+});
+
+test('a key in .npmrc written in a way npm may read differently makes the check unsure', () => {
+  const result = (npmrc: string) => run({ npmrc }).check.result;
+  expect(result('reg\\istry=https://npm.acme.example\n')).toBe('unsure');
+  expect(result('${REG}=https://npm.acme.example\n')).toBe('unsure');
+  expect(result('registry[]=https://npm.acme.example\n')).toBe('unsure');
+  expect(result('re"gis"try=https://npm.acme.example\n')).toBe('unsure');
+  expect(result('//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n@acme:registry=https://registry.npmjs.org/\nsave-exact=true\n')).toBe('pass');
+});
+
+test('a dependency cannot borrow a built-in name to look as if it has an entry', () => {
+  const lock = (version: string) =>
+    `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      thing:\n        specifier: '*'\n        version: ${version}\n`;
+  expect(run({ pnpmLock: lock('constructor') }).check.result).toBe('error');
+  expect(run({ pnpmLock: lock('toString') }).check.result).toBe('error');
 });

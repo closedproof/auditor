@@ -13,6 +13,13 @@ interface Detail extends NotAudited {
 const PUBLIC_REGISTRY = 'https://registry.npmjs.org';
 const SUPPORTED_LOCKFILE_VERSIONS = ['9.0'];
 const DEPENDENCY_GROUPS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const;
+const SETTINGS_FILES = ['pnpm-lock.yaml', '.npmrc', 'pnpm-workspace.yaml'];
+
+/**
+ * Two paths that a Mac or Windows machine would treat as the same folder compare
+ * equal here, so a symlink cannot be missed by spelling its name another way.
+ */
+const samePathKey = (path: string) => path.normalize('NFC').toLowerCase();
 
 /** Thrown for a file whose shape is not what pnpm or git writes. */
 class Unreadable extends Error {}
@@ -88,7 +95,7 @@ function linkedFromOutside(importers: Record<string, unknown>, packages: Record<
   const outside: Detail[] = [];
   // A folder reached through a symlink can point anywhere on the vendor's machine.
   const throughSymlink = (target: string) => {
-    const parts = target.split('/');
+    const parts = samePathKey(target).split('/');
     return parts.some((_, i) => symlinks.has(parts.slice(0, i + 1).join('/')));
   };
   for (const [importer, entry] of Object.entries(importers)) {
@@ -104,7 +111,7 @@ function linkedFromOutside(importers: Record<string, unknown>, packages: Record<
           // Every other dependency must have an entry under "packages" saying where
           // it comes from. Without one, nothing here can vouch for it.
           const plain = version.replace(/\(.*$/, '');
-          if (!(`${name}@${plain}` in packages) && !(plain in packages)) throw new Unreadable();
+          if (!Object.hasOwn(packages, `${name}@${plain}`) && !Object.hasOwn(packages, plain)) throw new Unreadable();
           continue;
         }
         const target = posix.normalize(posix.join(importer, link[1]!));
@@ -134,18 +141,20 @@ function readLockfile(pnpmLock: string, symlinks: Set<string>): { outside: Detai
 }
 
 /**
- * Reads the submodule (160000) and symlink (120000) lines of `git ls-tree -r HEAD`.
- * Git decides what is a submodule or a symlink, not a file the vendor writes.
+ * Reads the output of `git ls-tree -r -z HEAD` and keeps the submodules (mode
+ * 160000) and symlinks (mode 120000). Git decides what is a submodule or a
+ * symlink, not a file the vendor writes. The -z form ends each entry with a NUL
+ * and never puts a path in quotes, so every name arrives exactly as committed.
  */
 function readTreeEntries(treeEntries: string): { modules: Detail[]; symlinks: Set<string> } {
   const modules: Detail[] = [];
   const symlinks = new Set<string>();
-  for (const line of treeEntries.split('\n')) {
-    if (line.trim() === '') continue;
-    const m = line.match(/^(160000 commit|120000 blob) ([0-9a-f]{40,64})\t(.+)$/);
+  if (treeEntries !== '' && !treeEntries.endsWith('\0')) throw new Unreadable();
+  for (const record of treeEntries.split('\0').slice(0, -1)) {
+    const m = record.match(/^(\d{6}) (blob|commit) ([0-9a-f]{40,64})\t([\s\S]+)$/);
     if (!m) throw new Unreadable();
-    if (m[1] === '120000 blob') symlinks.add(m[3]!);
-    else modules.push({ kind: 'submodule', name: m[3]!, source: m[2]! });
+    if (m[1] === '120000') symlinks.add(samePathKey(m[4]!));
+    else if (m[1] === '160000') modules.push({ kind: 'submodule', name: m[4]!, source: m[3]! });
   }
   return { modules, symlinks };
 }
@@ -164,7 +173,8 @@ function readNpmrc(npmrc: string): { registries: Detail[]; understood: boolean }
     if (/^\s*([#;].*)?$/.test(line)) continue;
     const eq = line.indexOf('=');
     const key = eq === -1 ? '' : unquote(line.slice(0, eq));
-    if (key === '' || key.startsWith('[')) {
+    // npm reads escapes, ${...} and [] in a key. Only plainly written keys are trusted.
+    if (!/^[@A-Za-z0-9_.\/:-]+$/.test(key)) {
       understood = false;
       continue;
     }
@@ -217,6 +227,11 @@ export function checkOutsideCode(input: {
   } catch {
     return outcome('error', 'The list of submodules could not be read', []);
   }
+  // The auditor reads these files as they sit in the checkout. A symlink could
+  // show it one file and show the vendor's own machine another.
+  const linked = SETTINGS_FILES.find((name) => tree.symlinks.has(samePathKey(name)));
+  if (linked) return outcome('unsure', `${linked} is a symlink, which is not followed`, []);
+
   let lock = { outside: [] as Detail[], supported: true };
   if (input.pnpmLock !== null) {
     try {

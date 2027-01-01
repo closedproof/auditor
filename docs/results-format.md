@@ -105,3 +105,5 @@ This matters because GitHub lets a workflow be called at any commit it can reach
 - Vulnerability counts include dependencies used only in development.
 - The names and versions of dependencies are sent to osv.dev to look up vulnerabilities. No source code is sent anywhere.
 - The vendor's accepted secret findings are counted but not listed.
+- The scanners are pinned and checked before use, but they are not sandboxed. A flaw in a scanner that let a vendor's files run code inside the audit could forge a result. Nothing of the vendor's is ever installed, built or run on purpose.
+- Lockfiles other than the `pnpm-lock.yaml` at the top of the repository are not read by the outside code check.
