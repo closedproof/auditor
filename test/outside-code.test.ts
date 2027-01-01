@@ -301,5 +301,7 @@ test('a symlink is seen when its name differs only in letters that fold together
     expect(run({ pnpmLock: linkTo(target), treeEntries: symlinkAt(symlink) }).check.result).toBe('fail');
   fails('packages/stra\u00dfe', 'packages/STRASSE');
   fails('packages/shared', 'packages/\u017fhared');
+  fails('packages/stra\u1e9ee', 'packages/stra\u00dfe');
+  fails('packages/stra\u1e9ee', 'packages/strasse');
   fails('packages/\u03bb\u03cc\u03b3\u03bf\u03c3', 'packages/\u03bb\u03cc\u03b3\u03bf\u03c2');
 });

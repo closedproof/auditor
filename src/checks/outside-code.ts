@@ -19,8 +19,8 @@ const SETTINGS_FILES = ['pnpm-lock.yaml', '.npmrc', 'pnpm-workspace.yaml'];
  * Two paths that a Mac or Windows machine would treat as the same folder compare
  * equal here, so a symlink cannot be missed by spelling its name another way.
  */
-// Upper-casing first folds letters such as the long s and the sharp s.
-const samePathKey = (path: string) => path.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
+// Lower, upper, then lower again folds letters such as the long s and both sharp s forms.
+const samePathKey = (path: string) => path.normalize('NFC').toLowerCase().toUpperCase().toLowerCase().normalize('NFC');
 
 /** Thrown for a file whose shape is not what pnpm or git writes. */
 class Unreadable extends Error {}
