@@ -29,7 +29,7 @@ A result is one of five words.
 
 - `pass`: the check ran and found nothing.
 - `fail`: the check ran and found something.
-- `accepted`: the check found something, and the vendor has openly accepted every finding. The numbers are in `counts`. This is not a pass. The vulnerabilities check and the secrets check can give it.
+- `accepted`: the check found something, and every finding was set aside on the vendor's word: the vendor openly accepted it, or their package files mark it as used in development only. The numbers are in `counts`. This is not a pass. The vulnerabilities check and the secrets check can give it.
 - `unsure`: the check could not tell. This is never counted as a pass.
 - `error`: the check did not finish. This is never counted as a pass.
 
@@ -47,7 +47,13 @@ If the run with the vendor's settings does not finish, nothing is accepted.
 
 Runs osv-scanner over every dependency file in the repository and counts known vulnerabilities by severity: critical (CVSS 9 and up), high (7 and up), moderate (4 and up), low, and unknown when no score is given. A vulnerability is counted once for each package and version it affects, however many dependency files list that package. If the scanner finds no dependency files it can read, the result is unsure.
 
-A vendor accepts a vulnerability in their own `osv-scanner.toml` files. The severity counts are of everything found, and `counts.accepted` says how many of those the vendor accepted. Any finding that was not accepted is a fail.
+A vendor accepts a vulnerability in their own `osv-scanner.toml` files. The severity counts are of everything found, and `counts.accepted` says how many of those the vendor accepted.
+
+Findings in build and test tools are counted apart, in `counts.developmentOnly`. A package is development-only when the pnpm lockfile at the top of the repository shows that a `devDependencies` entry pulls it in and nothing shipped does, and no other dependency file lists it. A package in the lockfile that nothing asks for counts in full. Each finding is counted in one place: accepted, development-only, or neither.
+
+Only a finding that is neither accepted nor development-only fails the check. When there are findings but none of those, the result is `accepted`, never `pass`.
+
+Development-only is the vendor's own labelling, read from their package files. The auditor cannot see what a build really puts in the product, and some products ship code they list under `devDependencies`. So the count is always published, and a reader can weigh it. If the lockfile is missing, is not an ordinary file in the audited commit, or has anything in it the auditor cannot follow (a link to a folder outside the workspace, for example), nothing is counted as development-only.
 
 In both runs a `.gitignore` entry does not hide a committed file, and the scanner's call analysis is turned off, because it would hand the vendor's code to a compiler.
 
@@ -139,7 +145,7 @@ Being on `main` is the least to ask. Also check two more things:
 - A result shows these checks ran and what they found. It does not show the code is free of problems the checks do not look for.
 - The outside code check reads pnpm lockfiles only. Other package managers give an unsure result.
 - A registry that is set only in the vendor's build environment, and not in the repository, cannot be seen.
-- Vulnerability counts include dependencies used only in development.
+- Only a pnpm lockfile can mark a dependency as development-only. Findings from every other kind of dependency file, such as `Cargo.lock`, always count in full.
 - The names and versions of dependencies are sent to osv.dev to look up vulnerabilities. No source code is sent anywhere.
 - What the vendor accepted is counted but not listed, and the count does not say how severe the accepted vulnerabilities are.
 - The scanners are pinned and checked before use, but they are not sandboxed. A flaw in a scanner that let a vendor's files run code inside the audit could forge a result. Nothing of the vendor's is ever installed, built or run on purpose.

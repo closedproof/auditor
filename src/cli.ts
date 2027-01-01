@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { checkOutsideCode } from './checks/outside-code.ts';
 import { checkSecrets } from './checks/secrets.ts';
 import { checkVulnerabilities } from './checks/vulnerabilities.ts';
+import { developmentOnlyPackages } from './development-only.ts';
 import { buildResults } from './results.ts';
 import { renderSummary } from './summary.ts';
 import type { ScannerInput } from './types.ts';
@@ -68,6 +69,7 @@ export function main(argv: string[], env: Record<string, string | undefined>): n
       ...scannerInput(raw, 'osv'),
       vendorJson: readOrNull(join(raw, 'osv-vendor.json')),
       root: resolve(subject),
+      developmentOnly: developmentOnlyPackages(readOrNull(join(subject, 'pnpm-lock.yaml')), readOrNull(join(raw, 'tree.txt'))),
     }),
     checkSecrets({
       ...scannerInput(raw, 'gitleaks'),

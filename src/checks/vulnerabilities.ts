@@ -1,3 +1,4 @@
+import { DEVELOPMENT_ONLY_LOCKFILE } from '../development-only.ts';
 import type { CheckOutcome, CheckResult, ScannerInput } from '../types.ts';
 
 export type Severity = 'critical' | 'high' | 'moderate' | 'low' | 'unknown';
@@ -27,7 +28,7 @@ interface OsvOutput {
   results: { source?: { path?: string }; packages?: OsvPackage[] }[];
 }
 
-type Counts = Record<Severity | 'accepted', number>;
+type Counts = Record<Severity | 'accepted' | 'developmentOnly', number>;
 
 interface Detail {
   package: string;
@@ -37,6 +38,7 @@ interface Detail {
   score: string;
   files: string[];
   accepted: boolean;
+  developmentOnly: boolean;
 }
 
 function parse(json: string | null): OsvOutput | null {
@@ -94,9 +96,15 @@ function outcome(result: CheckResult, summary: string, version: string, counts: 
  * accepted.
  *
  * `root` is the folder that was scanned, so files can be named from its top.
+ *
+ * `developmentOnly` is the packages the vendor's pnpm lockfile marks as used in
+ * development only (see development-only.ts). A finding in one of them is counted
+ * apart, unless another dependency file lists the package too.
  */
-export function checkVulnerabilities(input: ScannerInput & { vendorJson: string | null; root: string }): CheckOutcome {
-  const counts: Counts = { critical: 0, high: 0, moderate: 0, low: 0, unknown: 0, accepted: 0 };
+export function checkVulnerabilities(
+  input: ScannerInput & { vendorJson: string | null; root: string; developmentOnly: Set<string> | null },
+): CheckOutcome {
+  const counts: Counts = { critical: 0, high: 0, moderate: 0, low: 0, unknown: 0, accepted: 0, developmentOnly: 0 };
   if (input.exitCode === NO_DEPENDENCY_FILES) {
     return outcome('unsure', 'No dependency files found', input.version, counts, []);
   }
@@ -130,6 +138,8 @@ export function checkVulnerabilities(input: ScannerInput & { vendorJson: string 
           score,
           files: [file],
           accepted: reported !== null && !group.ids.some((id) => stillReported?.has(id)),
+          // Settled below, once every file that lists the package is known.
+          developmentOnly: pkg.package.ecosystem === 'npm' && (input.developmentOnly?.has(`${pkg.package.name}@${pkg.package.version}`) ?? false),
         });
       }
     }
@@ -144,13 +154,23 @@ export function checkVulnerabilities(input: ScannerInput & { vendorJson: string 
   }
   for (const d of details) {
     d.files.sort();
+    d.developmentOnly = d.developmentOnly && d.files.length === 1 && d.files[0] === DEVELOPMENT_ONLY_LOCKFILE;
     counts[d.severity] += 1;
+    // Each finding is counted in one place: accepted, development-only, or neither.
     if (d.accepted) counts.accepted += 1;
+    else if (d.developmentOnly) counts.developmentOnly += 1;
   }
   const bySeverity = ORDER.filter((s) => counts[s] > 0)
     .map((s) => (s === 'unknown' ? `${counts[s]} unknown severity` : `${counts[s]} ${s}`))
     .join(', ');
-  const summary = counts.accepted > 0 ? `${bySeverity}, ${counts.accepted} accepted by the vendor` : bySeverity;
-  // Every finding accepted by the vendor is not the same as finding nothing.
-  return outcome(counts.accepted === details.length ? 'accepted' : 'fail', summary, input.version, counts, details);
+  const summary = [
+    bySeverity,
+    ...(counts.accepted > 0 ? [`${counts.accepted} accepted by the vendor`] : []),
+    ...(counts.developmentOnly > 0 ? [`${counts.developmentOnly} only in development dependencies`] : []),
+  ].join(', ');
+  // Only a finding that is neither accepted nor development-only fails the check.
+  // With none of those left the result is still not a pass: every finding was set
+  // aside on the vendor's word, which is not the same as finding nothing.
+  const open = details.length - counts.accepted - counts.developmentOnly;
+  return outcome(open > 0 ? 'fail' : 'accepted', summary, input.version, counts, details);
 }

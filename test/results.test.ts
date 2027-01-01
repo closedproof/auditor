@@ -29,6 +29,7 @@ const outcomes = [
     version: '2.8.1',
     vendorJson: fixture('osv-fake-product.json'),
     root: '/subject',
+    developmentOnly: null,
   }),
   checkSecrets({
     json: fixture('gitleaks-fake-product.json'),
