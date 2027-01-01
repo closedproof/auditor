@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, expect, test } from 'vitest';
+import { stringify } from 'yaml';
 import { main } from '../src/cli.ts';
 import type { Check } from '../src/types.ts';
 
@@ -77,6 +78,28 @@ test("the runs with the vendor's own settings are read from the raw folder", () 
   expect(main(args(), env)).toBe(0);
   expect(results().checks[0]).toMatchObject({ result: 'accepted', counts: { accepted: 5 } });
   expect(results().checks[1]).toMatchObject({ result: 'accepted', summary: '1 found, 1 accepted by the vendor' });
+});
+
+test('the lockfile at the top of the repository says which findings are development-only', () => {
+  fakeProduct();
+  // The scanner names each dependency file by its full path on the machine.
+  const osv = readFileSync(join(fixtures, 'osv-fake-product.json'), 'utf8').replaceAll('/subject/', `${subject}/`);
+  writeFileSync(join(raw, 'osv.json'), osv);
+  writeFileSync(join(raw, 'osv-vendor.json'), osv);
+  const at = (version: string) => ({ specifier: version, version });
+  const lock = {
+    lockfileVersion: '9.0',
+    importers: { '.': { dependencies: { lodash: at('4.17.20') }, devDependencies: { minimist: at('1.2.5') } } },
+    snapshots: { 'lodash@4.17.20': {}, 'minimist@1.2.5': {} },
+  };
+  writeFileSync(join(subject, 'pnpm-lock.yaml'), stringify(lock));
+  const blob = `100644 blob ${'d'.repeat(40)}`;
+  writeFileSync(join(raw, 'tree.txt'), `${blob}\tpackage.json\0${blob}\tpnpm-lock.yaml\0`);
+  expect(main(args(), env)).toBe(0);
+  expect(results().checks[0]).toMatchObject({
+    summary: '1 critical, 2 high, 2 moderate, 1 only in development dependencies',
+    counts: { accepted: 0, developmentOnly: 1 },
+  });
 });
 
 test('scanners that wrote nothing give errors, not passes, and results are still written', () => {

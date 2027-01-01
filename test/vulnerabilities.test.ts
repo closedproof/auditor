@@ -5,8 +5,8 @@ import { checkVulnerabilities, severityOf } from '../src/checks/vulnerabilities.
 const fake = readFileSync(new URL('./fixtures/osv-fake-product.json', import.meta.url), 'utf8');
 // The scanner runs twice: with the auditor's settings (json) and with the vendor's
 // own (vendorJson). By default the vendor's settings hide nothing.
-const run = (json: string | null, exitCode: number | null, vendorJson: string | null = json) =>
-  checkVulnerabilities({ json, exitCode, version: '2.8.1', vendorJson, root: '/subject' });
+const run = (json: string | null, exitCode: number | null, vendorJson: string | null = json, developmentOnly: Set<string> | null = null) =>
+  checkVulnerabilities({ json, exitCode, version: '2.8.1', vendorJson, root: '/subject', developmentOnly });
 
 test('counts findings by severity and fails', () => {
   const o = run(fake, 1);
@@ -16,7 +16,7 @@ test('counts findings by severity and fails', () => {
     result: 'fail',
     title: 'No known vulnerabilities in dependencies',
     summary: '1 critical, 2 high, 2 moderate',
-    counts: { critical: 1, high: 2, moderate: 2, low: 0, unknown: 0, accepted: 0 },
+    counts: { critical: 1, high: 2, moderate: 2, low: 0, unknown: 0, accepted: 0, developmentOnly: 0 },
     tool: { name: 'osv-scanner', version: '2.8.1' },
   });
   expect(o.details).toHaveLength(5);
@@ -28,6 +28,7 @@ test('counts findings by severity and fails', () => {
     score: '5.3',
     files: ['pnpm-lock.yaml'],
     accepted: false,
+    developmentOnly: false,
   });
   expect(o.notAudited).toEqual([]);
 });
@@ -84,7 +85,7 @@ test('a package listing vulnerabilities without groups is still counted', () => 
     '{"results":[{"packages":[{"package":{"name":"x","version":"1.0.0"},"vulnerabilities":[{"id":"A-1"},{"id":"A-2"}]}]}]}';
   const o = run(j, 1);
   expect(o.check).toMatchObject({ result: 'fail', summary: '2 unknown severity', counts: { unknown: 2 } });
-  expect(o.details[0]).toEqual({ package: 'x', version: '1.0.0', ids: ['A-1'], severity: 'unknown', score: '', files: [''], accepted: false });
+  expect(o.details[0]).toEqual({ package: 'x', version: '1.0.0', ids: ['A-1'], severity: 'unknown', score: '', files: [''], accepted: false, developmentOnly: false });
 });
 
 const source = (path: string, ...packages: string[]) => `{"source":{"path":"${path}"},"packages":[${packages.join(',')}]}`;
@@ -135,4 +136,57 @@ test('a finding is not accepted just because another package has the same adviso
   const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8']), pkg('y', ['A-1', '9.8'])));
   const vendor = output(source('/subject/pnpm-lock.yaml', pkg('y', ['A-1', '9.8'])));
   expect(run(all, 1, vendor).details.map((d) => (d as { accepted: boolean }).accepted)).toEqual([true, false]);
+});
+
+const devOnly = (o: { details: unknown[] }) => o.details.map((d) => (d as { developmentOnly: boolean }).developmentOnly);
+const crate = '{"package":{"name":"x","version":"1.0.0","ecosystem":"crates.io"},"groups":[{"ids":["A-1"],"max_severity":"7.5"}]}';
+
+test('a finding in a package the lockfile marks development-only is counted apart', () => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8']), pkg('y', ['A-2', '5.0'])));
+  const o = run(all, 1, all, new Set(['x@1.0.0']));
+  expect(devOnly(o)).toEqual([true, false]);
+  expect(o.check).toMatchObject({
+    result: 'fail',
+    summary: '1 critical, 1 moderate, 1 only in development dependencies',
+    counts: { critical: 1, moderate: 1, accepted: 0, developmentOnly: 1 },
+  });
+});
+
+test('a package another dependency file also lists is not development-only', () => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8'])), source('/subject/sbom.cdx.json', pkg('x', ['A-1', '9.8'])));
+  expect(devOnly(run(all, 1, all, new Set(['x@1.0.0'])))).toEqual([false]);
+});
+
+test('only the lockfile at the top of the repository can mark a package development-only', () => {
+  const all = output(source('/subject/tools/pnpm-lock.yaml', pkg('x', ['A-1', '9.8'])));
+  expect(devOnly(run(all, 1, all, new Set(['x@1.0.0'])))).toEqual([false]);
+});
+
+test('a package from another ecosystem with the same name is not development-only', () => {
+  const all = output(source('/subject/pnpm-lock.yaml', crate));
+  expect(devOnly(run(all, 1, all, new Set(['x@1.0.0'])))).toEqual([false]);
+});
+
+test('a finding the vendor accepted is counted as accepted, not as development-only', () => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8'])));
+  const o = run(all, 1, '{"results":[]}', new Set(['x@1.0.0']));
+  expect(o.check).toMatchObject({ summary: '1 critical, 1 accepted by the vendor', counts: { accepted: 1, developmentOnly: 0 } });
+});
+
+test('findings only in development dependencies do not fail the check, and are never a pass', () => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8'])));
+  expect(run(all, 1, all, new Set(['x@1.0.0'])).check).toMatchObject({
+    result: 'accepted',
+    summary: '1 critical, 1 only in development dependencies',
+    counts: { critical: 1, accepted: 0, developmentOnly: 1 },
+  });
+});
+
+test('accepted and development-only findings together are still not a pass', () => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8']), pkg('y', ['A-2', '5.0'])));
+  const vendor = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8'])));
+  expect(run(all, 1, vendor, new Set(['x@1.0.0'])).check).toMatchObject({
+    result: 'accepted',
+    summary: '1 critical, 1 moderate, 1 accepted by the vendor, 1 only in development dependencies',
+  });
 });

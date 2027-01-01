@@ -57,6 +57,8 @@ To never sign, write `sign: false` in the workflow file in place of the `sign:` 
 
 Findings you have already accepted in your own scanner settings (`osv-scanner.toml`, `.gitleaks.toml`, `.gitleaksignore`, `gitleaks:allow` comments) are honoured, but in the open: the results say how many findings there were and how many of them you accepted. Accepting everything never reads as a pass.
 
+Vulnerabilities in packages that your pnpm lockfile reaches only through `devDependencies` are counted apart and do not fail the check. They are still published as a count.
+
 What each check reads, what the results file holds and how to verify a signature are in [docs/results-format.md](docs/results-format.md).
 
 ## The auditor audits itself
