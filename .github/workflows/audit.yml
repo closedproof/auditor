@@ -1,66 +1,160 @@
-# Spike: proves that a public workflow can be called from a private repository in
-# another organisation, sign a result file to the public Sigstore log, and be
-# verified afterwards with stock cosign. It audits nothing yet.
-name: Audit (spike)
+# The Closed Proof auditor. Called from a vendor's repository. Reads the vendor's
+# code, never runs it, and signs what it found to the public Sigstore log.
+name: Audit
 
 on:
   workflow_call:
-    secrets:
-      spike_secret:
-        description: A test value, to prove named secrets reach this workflow across organisations.
-        required: false
 
 permissions: {}
 
 jobs:
+  # A called workflow cannot see its own commit any other way: the
+  # github.job_workflow_sha value is empty. This job touches nothing of the vendor's.
+  locate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      repository: ${{ steps.claims.outputs.repository }}
+      sha: ${{ steps.claims.outputs.sha }}
+    steps:
+      - id: claims
+        run: |
+          set -euo pipefail
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=closedproof-locate" | jq -r .value)
+          payload=$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+')
+          while [ $(( ${#payload} % 4 )) -ne 0 ]; do payload="$payload="; done
+          claims=$(printf '%s' "$payload" | base64 -d)
+          ref=$(printf '%s' "$claims" | jq -r .job_workflow_ref)
+          sha=$(printf '%s' "$claims" | jq -r .job_workflow_sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "repository=$(printf '%s' "$ref" | cut -d/ -f1-2)" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   audit:
-    # The runner is chosen here, not by the caller, so a caller cannot move the
-    # audit onto a machine it controls.
+    needs: locate
+    # Chosen here, not by the caller, so a caller cannot move the audit onto its own machine.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      OSV_SCANNER_VERSION: 2.8.1
+      OSV_SCANNER_SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
+    outputs:
+      results: ${{ steps.run.outputs.results }}
+    steps:
+      - name: Check out the auditor at the commit that is running
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.locate.outputs.repository }}
+          ref: ${{ needs.locate.outputs.sha }}
+          path: auditor
+          persist-credentials: false
+
+      # Read only. Nothing in this folder is ever installed, built or run.
+      - name: Check out the code being audited
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: subject
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the auditor's own dependencies
+        working-directory: auditor
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts --prod
+
+      - name: Install the scanners, pinned and checked
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
+          curl -sSfL -o "$RUNNER_TEMP/bin/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/bin/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/osv-scanner"
+
+      # A scanner that breaks must not stop the run: its check is reported as an
+      # error in the signed results, which is more honest than no results at all.
+      - name: Run the scanners
+        run: |
+          set -uo pipefail
+          raw="$RUNNER_TEMP/raw"; mkdir -p "$raw"
+          echo "SUBJECT_COMMIT=$(git -C subject rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "SUBJECT_TREE=$(git -C subject rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
+
+          # Git itself lists the submodules (mode 160000), so a vendor cannot hide one
+          # with an oddly written .gitmodules file. No file is written if git fails.
+          if git -C subject ls-tree -r HEAD > "$RUNNER_TEMP/tree.txt"; then
+            grep '^160000 ' "$RUNNER_TEMP/tree.txt" > "$raw/gitlinks.txt" || true
+          fi
+
+          # gitleaks honours an ignore file in the scanned folder whatever flags it is
+          # given, so the vendor's is moved out and counted by the auditor instead.
+          if [ -f subject/.gitleaksignore ]; then mv subject/.gitleaksignore "$raw/vendor-gitleaksignore"; fi
+          echo "$GITLEAKS_VERSION" > "$raw/gitleaks.version"
+          "$RUNNER_TEMP/bin/gitleaks" git --no-banner --redact --config auditor/config/gitleaks.toml \
+            --report-format json --report-path "$raw/gitleaks.json" --exit-code 0 subject
+          echo $? > "$raw/gitleaks.exit"
+
+          echo "$OSV_SCANNER_VERSION" > "$raw/osv.version"
+          "$RUNNER_TEMP/bin/osv-scanner" scan source --recursive --config auditor/config/osv-scanner.toml \
+            --format json --output-file "$raw/osv.json" subject
+          echo $? > "$raw/osv.exit"
+          exit 0
+
+      - name: Write the results
+        id: run
+        env:
+          AUDITOR_REPOSITORY: ${{ needs.locate.outputs.repository }}
+          AUDITOR_COMMIT: ${{ needs.locate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          node auditor/src/cli.ts --subject subject --raw "$RUNNER_TEMP/raw" --out "$RUNNER_TEMP/out"
+          cat "$RUNNER_TEMP/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "results=$(base64 -w0 "$RUNNER_TEMP/out/results.json")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: closedproof-private-report
+          path: ${{ runner.temp }}/out/report.json
+          if-no-files-found: error
+
+  # The results reach this job as a job output, which no other job in the caller's
+  # workflow can replace. This is the only job that can sign.
+  sign:
+    needs: audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
       id-token: write
     steps:
-      # In a called workflow this checks out the calling repository at the commit
-      # the run was started for.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Write the result file
+      - name: Write the results file
+        working-directory: ${{ runner.temp }}
         env:
-          SPIKE_SECRET: ${{ secrets.spike_secret }}
+          RESULTS: ${{ needs.audit.outputs.results }}
         run: |
           set -euo pipefail
-          if [ -n "${SPIKE_SECRET:-}" ]; then
-            received=true
-            digest=$(printf '%s' "$SPIKE_SECRET" | sha256sum | cut -d' ' -f1)
-          else
-            received=false
-            digest=""
-          fi
-          jq -n \
-            --arg repository "$GITHUB_REPOSITORY" \
-            --arg commit "$(git rev-parse HEAD)" \
-            --arg tree "$(git rev-parse 'HEAD^{tree}')" \
-            --arg run "$GITHUB_RUN_ID" \
-            --arg attempt "$GITHUB_RUN_ATTEMPT" \
-            --arg auditor "$GITHUB_WORKFLOW_REF" \
-            --argjson secretReceived "$received" \
-            --arg secretSha256 "$digest" \
-            '{spike: true, repository: $repository, commit: $commit, tree: $tree, run: $run, attempt: $attempt, callerWorkflow: $auditor, secretReceived: $secretReceived, secretSha256: $secretSha256, checks: []}' \
-            > "$RUNNER_TEMP/results.json"
-          cat "$RUNNER_TEMP/results.json"
+          printf '%s' "$RESULTS" | base64 -d > results.json
+          jq -e '.schema == "closedproof.results/v0"' results.json > /dev/null
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Sign the result file to the public log
+      - name: Sign the results to the public log
         working-directory: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          cosign version
-          cosign sign-blob --yes --bundle results.sigstore.json results.json
+        run: cosign sign-blob --yes --bundle results.sigstore.json results.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -69,4 +163,18 @@ jobs:
             ${{ runner.temp }}/results.json
             ${{ runner.temp }}/results.sigstore.json
           if-no-files-found: error
-          retention-days: 7
+
+      - name: Say how to check it
+        working-directory: ${{ runner.temp }}
+        run: |
+          {
+            echo "### Signed"
+            echo "Download the closedproof-results artifact, then:"
+            echo '```'
+            echo "cosign verify-blob results.json --bundle results.sigstore.json \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
+            echo "  --certificate-identity-regexp '^https://github.com/closedproof/auditor/\\.github/workflows/audit\\.yml@' \\"
+            echo "  --certificate-github-workflow-repository $(jq -r .subject.repository results.json) \\"
+            echo "  --certificate-github-workflow-sha $(jq -r .subject.commit results.json)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
