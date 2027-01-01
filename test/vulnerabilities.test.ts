@@ -70,3 +70,15 @@ test.each([
 ])('severityOf(%s) is %s', (s, want) => {
   expect(severityOf(s)).toBe(want);
 });
+
+test('the scanner says it found something but none could be read: an error, never a pass', () => {
+  expect(run('{"results":[]}', 1).check).toMatchObject({ result: 'error', summary: 'The scanner did not finish' });
+});
+
+test('a package listing vulnerabilities without groups is still counted', () => {
+  const j =
+    '{"results":[{"packages":[{"package":{"name":"x","version":"1.0.0"},"vulnerabilities":[{"id":"A-1"},{"id":"A-2"}]}]}]}';
+  const o = run(j, 1);
+  expect(o.check).toMatchObject({ result: 'fail', summary: '2 unknown severity', counts: { unknown: 2 } });
+  expect(o.details[0]).toEqual({ package: 'x', version: '1.0.0', ids: ['A-1'], severity: 'unknown', score: '' });
+});

@@ -13,7 +13,7 @@ export interface Check {
 
 /** Something the product depends on that this audit did not read. */
 export interface NotAudited {
-  kind: 'git' | 'tarball' | 'submodule';
+  kind: 'git' | 'tarball' | 'path' | 'submodule' | 'registry';
   name: string;
 }
 
@@ -29,4 +29,26 @@ export interface ScannerInput {
   json: string | null;
   exitCode: number | null;
   version: string;
+}
+
+/** Who audited what, and in which run. */
+export interface RunMeta {
+  auditor: { repository: string; commit: string };
+  subject: { repository: string; commit: string; tree: string };
+  run: { id: string; attempt: number; event: string; callerWorkflow: string; createdAt: string };
+}
+
+/** The public results file. This is the file that gets signed. */
+export interface Results extends RunMeta {
+  schema: 'closedproof.results/v0';
+  checks: Check[];
+  notAudited: NotAudited[];
+  privateReport: { sha256: string };
+}
+
+/** The private report. It stays with the vendor. The results file names its hash. */
+export interface Report {
+  schema: 'closedproof.report/v0';
+  subject: RunMeta['subject'];
+  checks: { id: string; details: unknown[] }[];
 }

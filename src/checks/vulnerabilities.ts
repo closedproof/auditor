@@ -22,6 +22,7 @@ interface OsvOutput {
     packages?: {
       package: { name: string; version: string };
       groups?: { ids: string[]; max_severity?: string }[];
+      vulnerabilities?: { id: string }[];
     }[];
   }[];
 }
@@ -61,7 +62,10 @@ export function checkVulnerabilities(input: ScannerInput): CheckOutcome {
   const details: unknown[] = [];
   for (const source of parsed.results) {
     for (const pkg of source.packages ?? []) {
-      for (const group of pkg.groups ?? []) {
+      // Findings normally arrive grouped. If a package lists vulnerabilities with no
+      // groups, count each one, so a change in the scanner's output cannot hide them.
+      const groups = pkg.groups?.length ? pkg.groups : (pkg.vulnerabilities ?? []).map((v) => ({ ids: [v.id], max_severity: '' }));
+      for (const group of groups) {
         const score = group.max_severity ?? '';
         const severity = severityOf(score);
         counts[severity] += 1;
@@ -70,7 +74,12 @@ export function checkVulnerabilities(input: ScannerInput): CheckOutcome {
     }
   }
 
-  if (details.length === 0) return outcome('pass', 'None found', input.version, counts, details);
+  if (details.length === 0) {
+    // Exit code 1 means the scanner found something. If none of it could be read
+    // here, that is a broken audit, not a clean one.
+    if (input.exitCode !== 0) return didNotFinish();
+    return outcome('pass', 'None found', input.version, counts, details);
+  }
   const summary = ORDER.filter((s) => counts[s] > 0)
     .map((s) => (s === 'unknown' ? `${counts[s]} unknown severity` : `${counts[s]} ${s}`))
     .join(', ');
