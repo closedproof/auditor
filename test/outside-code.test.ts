@@ -319,3 +319,33 @@ test('a settings file named in another case is not read, so the check is unsure'
   expect(run({ treeEntries: file('.npmrc') + file('docs/.NPMRC') }).check.result).toBe('pass');
 });
 
+
+test('an absolute link target is outside code even when a folder of the same name is committed', () => {
+  const fails = (version: string, decoy: string, importer = '.') =>
+    expect(run({ pnpmLock: linked(version, importer), treeEntries: rootPackage + appAndShared + fileAt(decoy) }).check.result).toBe('fail');
+  fails('file:/opt/shared', 'opt/shared/package.json');
+  fails('link:D:/libs/shared', 'D:/libs/shared/package.json');
+  fails('link:..\\shared', 'packages/app/..\\shared/package.json', 'packages/app');
+  fails('link:\\\\server\\share', '\\\\server\\share/package.json');
+});
+
+test('a workspace package with an absolute path is outside code', () => {
+  const lock = `lockfileVersion: '9.0'\nimporters:\n  /opt/hidden: {}\n`;
+  expect(run({ pnpmLock: lock, treeEntries: fileAt('opt/hidden/package.json') }).check.result).toBe('fail');
+});
+
+test('a linked folder is outside code when a symlink has the same name in another spelling', () => {
+  const fails = (target: string, symlink: string) =>
+    expect(
+      run({
+        pnpmLock: linked(`link:${target}`),
+        treeEntries: rootPackage + fileAt(`${target}/package.json`) + symlinkAt(symlink),
+      }).check.result,
+    ).toBe('fail');
+  fails('packages/Shared', 'packages/shared');
+  fails('packages/stra\u00dfe', 'packages/STRASSE');
+  fails('packages/sh\u00e4red/lib', 'packages/sha\u0308red');
+  expect(
+    run({ pnpmLock: linked('link:packages/shared'), treeEntries: rootPackage + appAndShared + symlinkAt('docs/latest') }).check.result,
+  ).toBe('pass');
+});

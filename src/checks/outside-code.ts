@@ -97,12 +97,22 @@ function outsidePackages(packages: Record<string, unknown>): Detail[] {
  * ordinary file. A folder that is ignored by git, reached through a symlink,
  * outside the repository, or on another drive is not in that list.
  */
-function linkedFromOutside(importers: Record<string, unknown>, packages: Record<string, unknown>, files: Set<string>): Detail[] {
+function linkedFromOutside(importers: Record<string, unknown>, packages: Record<string, unknown>, tree: Tree): Detail[] {
   const outside: Detail[] = [];
-  const inCommit = (folder: string) => files.has(posix.normalize(posix.join(folder, 'package.json')));
+  const symlinkKeys = new Set([...tree.symlinks].map(samePathKey));
+  const inCommit = (folder: string) => {
+    const file = posix.normalize(posix.join(folder, 'package.json'));
+    if (!tree.files.has(file)) return false;
+    // On a Mac or Windows machine a symlink spelled another way can stand in for
+    // any folder on the way to the file.
+    const parts = samePathKey(file).split('/');
+    return !parts.some((_, i) => symlinkKeys.has(parts.slice(0, i + 1).join('/')));
+  };
+  // Joining paths would quietly turn "/opt/lib" or "D:/lib" into a folder inside the repository.
+  const isRelative = (path: string) => !posix.isAbsolute(path) && !/^[A-Za-z]:/.test(path) && !path.includes('\\');
   for (const [importer, entry] of Object.entries(importers)) {
     if (!isMapping(entry) || Object.keys(entry).some((key) => !IMPORTER_KEYS.includes(key))) throw new Unreadable();
-    if (!inCommit(importer)) outside.push({ kind: 'path', name: importer, source: importer });
+    if (!isRelative(importer) || !inCommit(importer)) outside.push({ kind: 'path', name: importer, source: importer });
     for (const group of DEPENDENCY_GROUPS) {
       const deps = entry[group];
       if (deps === undefined) continue;
@@ -117,14 +127,16 @@ function linkedFromOutside(importers: Record<string, unknown>, packages: Record<
           if (!Object.hasOwn(packages, `${name}@${plain}`) && !Object.hasOwn(packages, plain)) throw new Unreadable();
           continue;
         }
-        if (!inCommit(posix.join(importer, link[1]!))) outside.push({ kind: 'path', name, source: safeSource(version) });
+        if (!isRelative(link[1]!) || !inCommit(posix.join(importer, link[1]!))) {
+          outside.push({ kind: 'path', name, source: safeSource(version) });
+        }
       }
     }
   }
   return outside;
 }
 
-function readLockfile(pnpmLock: string, files: Set<string>): { outside: Detail[]; supported: boolean } {
+function readLockfile(pnpmLock: string, tree: Tree): { outside: Detail[]; supported: boolean } {
   let lock: unknown;
   try {
     lock = parse(pnpmLock);
@@ -137,7 +149,7 @@ function readLockfile(pnpmLock: string, files: Set<string>): { outside: Detail[]
   const importers = lock.importers ?? {};
   const packages = lock.packages ?? {};
   if (!isMapping(importers) || !isMapping(packages)) throw new Unreadable();
-  return { outside: [...outsidePackages(packages), ...linkedFromOutside(importers, packages, files)], supported: true };
+  return { outside: [...outsidePackages(packages), ...linkedFromOutside(importers, packages, tree)], supported: true };
 }
 
 interface Tree {
@@ -253,7 +265,7 @@ export function checkOutsideCode(input: {
   let lock = { outside: [] as Detail[], supported: true };
   if (pnpmLock !== null) {
     try {
-      lock = readLockfile(pnpmLock, tree.files);
+      lock = readLockfile(pnpmLock, tree);
     } catch {
       return outcome('error', 'The lockfile could not be read', []);
     }
