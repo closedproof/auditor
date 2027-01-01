@@ -104,6 +104,11 @@ test.each([
   ['a dependency group pnpm does not write', lockfile({ '.': { shippedDependencies: { app: dep('1.0.0') }, devDependencies: { builder: dep('2.0.0') } } }, { 'app@1.0.0': {}, 'builder@2.0.0': {} })],
   ['a link to a folder that is not part of the workspace', lockfile({ '.': { dependencies: { lib: dep('link:../elsewhere') }, devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {} })],
   ['a link inside a package', lockfile({ '.': { dependencies: { app: dep('1.0.0') } } }, { 'app@1.0.0': { dependencies: { lib: 'link:../lib' } } })],
+  ['a package entry with a key pnpm does not write', lockfile({ '.': { devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': { shippedDependencies: { app: '1.0.0' } }, 'app@1.0.0': {} })],
+  ['a YAML merge key, which pnpm never writes', lockfile({ '.': { devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {} }, '9.0', { 'builder@2.0.0': { '<<': { version: '3.0.0' } } })],
+  ['a package recorded under a different name', lockfile({ '.': { dependencies: { harmless: dep('1.0.0') } } }, { 'harmless@1.0.0': {} }, '9.0', { 'harmless@1.0.0': { name: 'lodash', version: '4.17.20' } })],
+  ['a package recorded under a different version', lockfile({ '.': { dependencies: { lib: dep('1.0.0') } } }, { 'lib@1.0.0': {} }, '9.0', { 'lib@1.0.0': { version: '2.0.0' } })],
+  ['a recorded version that is not a version', lockfile({ '.': { dependencies: { lib: dep('https://example.com/lib.tgz') } } }, { 'lib@https://example.com/lib.tgz': {} }, '9.0', { 'lib@https://example.com/lib.tgz': { version: '' } })],
 ])('%s means nothing is called development-only', (_name, lock) => {
   expect(developmentOnlyPackages(lock, committed)).toBeNull();
 });

@@ -7,6 +7,15 @@ const SUPPORTED_LOCKFILE_VERSION = '9.0';
 const SHIPPED_GROUPS = ['dependencies', 'optionalDependencies'] as const;
 // The same keys the outside code check allows in a folder's entry.
 const IMPORTER_KEYS = ['dependencies', 'devDependencies', 'optionalDependencies', 'dependenciesMeta', 'publishDirectory'];
+// Every key pnpm writes for a package in the "snapshots" section.
+const SNAPSHOT_KEYS = ['dependencies', 'optionalDependencies', 'transitivePeerDependencies', 'optional'];
+
+/** pnpm never writes a YAML merge key. Another reader could take one to mean more than this one does. */
+function hasMergeKey(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasMergeKey);
+  if (!isMapping(value)) return false;
+  return Object.hasOwn(value, '<<') || Object.values(value).some(hasMergeKey);
+}
 
 /** Thrown for a lockfile whose shape is not what pnpm writes. */
 class Unreadable extends Error {}
@@ -43,7 +52,7 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
   try {
     const lock: unknown = parse(pnpmLock);
     if (!isMapping(lock) || String(lock.lockfileVersion) !== SUPPORTED_LOCKFILE_VERSION) return null;
-    if (!isMapping(lock.importers) || !isMapping(lock.snapshots)) return null;
+    if (!isMapping(lock.importers) || !isMapping(lock.snapshots) || hasMergeKey(lock)) return null;
     const importers = lock.importers;
     const snapshots = lock.snapshots;
     const packages = mapping(lock.packages);
@@ -86,7 +95,8 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
         if (reached.has(entry)) continue;
         reached.add(entry);
         const snapshot = snapshots[entry];
-        if (!isMapping(snapshot)) throw new Unreadable();
+        // A key pnpm does not write could hold dependencies that are never followed here.
+        if (!isMapping(snapshot) || Object.keys(snapshot).some((key) => !SNAPSHOT_KEYS.includes(key))) throw new Unreadable();
         for (const group of SHIPPED_GROUPS) {
           for (const [name, version] of Object.entries(mapping(snapshot[group]))) {
             const next = entryFor(name, version, null);
@@ -106,12 +116,20 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
       const key = withoutPeers(entry);
       const at = key.indexOf('@', 1);
       if (at === -1) throw new Unreadable();
-      const inKey = key.slice(at + 1);
+      const [name, inKey] = [key.slice(0, at), key.slice(at + 1)];
       const details = Object.hasOwn(packages, key) ? packages[key] : undefined;
-      const recorded = isMapping(details) ? details.version : undefined;
-      if (typeof recorded === 'string') return `${key.slice(0, at)}@${recorded}`;
-      if (recorded !== undefined || /[:/]/.test(inKey)) throw new Unreadable();
-      return `${key.slice(0, at)}@${inKey}`;
+      const recorded = isMapping(details) ? details : {};
+      // The entry may repeat its name and give its version. Anything that disagrees
+      // with the key could make the scanner and this reader see two different packages.
+      if (recorded.name !== undefined && recorded.name !== name) throw new Unreadable();
+      const fromAddress = /[:/]/.test(inKey);
+      if (recorded.version === undefined) {
+        if (fromAddress) throw new Unreadable();
+        return `${name}@${inKey}`;
+      }
+      if (typeof recorded.version !== 'string' || !/^[0-9A-Za-z.+_-]+$/.test(recorded.version)) throw new Unreadable();
+      if (!fromAddress && recorded.version !== inKey) throw new Unreadable();
+      return `${name}@${recorded.version}`;
     };
 
     // A folder entry with a key pnpm does not write could hold dependencies that are never followed here.
