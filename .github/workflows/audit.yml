@@ -1,72 +1,217 @@
-# Spike: proves that a public workflow can be called from a private repository in
-# another organisation, sign a result file to the public Sigstore log, and be
-# verified afterwards with stock cosign. It audits nothing yet.
-name: Audit (spike)
+# The Closed Proof auditor. Called from a vendor's repository. Reads the vendor's
+# code, never runs it, and signs what it found to the public Sigstore log.
+name: Audit
 
 on:
   workflow_call:
-    secrets:
-      spike_secret:
-        description: A test value, to prove named secrets reach this workflow across organisations.
-        required: false
 
 permissions: {}
 
 jobs:
+  # One job on purpose. The signing certificate records what kind of machine ran
+  # the job that signed. If the audit ran in a different job, a vendor could run
+  # that job on its own machine (by registering a runner under this label), hand
+  # over any results it liked, and still get them signed on a GitHub machine.
+  # With one job, a certificate that says "github-hosted" covers every step here.
+  #
+  # The cost is that the steps reading the vendor's files share a job with the
+  # signing step. That is why nothing of the vendor's is ever run, and why the
+  # scanners are started without the values needed to ask for a signing identity.
   audit:
-    # The runner is chosen here, not by the caller, so a caller cannot move the
-    # audit onto a machine it controls.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      OSV_SCANNER_VERSION: 2.8.1
+      OSV_SCANNER_SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
     steps:
-      # In a called workflow this checks out the calling repository at the commit
-      # the run was started for.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Write the result file
+      # Catches an honest mistake early. It is not the protection: a vendor's own
+      # machine could skip this step, which is why anyone checking a result must
+      # read the machine type from the certificate.
+      - name: Stop unless this is a GitHub-hosted machine
         env:
-          SPIKE_SECRET: ${{ secrets.spike_secret }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" != "github-hosted" ]; then
+            echo "::error::Closed Proof audits only count on GitHub-hosted machines. This one is $RUNNER_ENVIRONMENT."
+            exit 1
+          fi
+
+      # A called workflow cannot see its own commit any other way: the
+      # github.job_workflow_sha value is empty. GitHub's identity token has it.
+      - name: Find the auditor commit that is running
+        id: locate
         run: |
           set -euo pipefail
-          if [ -n "${SPIKE_SECRET:-}" ]; then
-            received=true
-            digest=$(printf '%s' "$SPIKE_SECRET" | sha256sum | cut -d' ' -f1)
-          else
-            received=false
-            digest=""
-          fi
-          jq -n \
-            --arg repository "$GITHUB_REPOSITORY" \
-            --arg commit "$(git rev-parse HEAD)" \
-            --arg tree "$(git rev-parse 'HEAD^{tree}')" \
-            --arg run "$GITHUB_RUN_ID" \
-            --arg attempt "$GITHUB_RUN_ATTEMPT" \
-            --arg auditor "$GITHUB_WORKFLOW_REF" \
-            --argjson secretReceived "$received" \
-            --arg secretSha256 "$digest" \
-            '{spike: true, repository: $repository, commit: $commit, tree: $tree, run: $run, attempt: $attempt, callerWorkflow: $auditor, secretReceived: $secretReceived, secretSha256: $secretSha256, checks: []}' \
-            > "$RUNNER_TEMP/results.json"
-          cat "$RUNNER_TEMP/results.json"
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=closedproof-locate" | jq -r .value)
+          payload=$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+')
+          while [ $(( ${#payload} % 4 )) -ne 0 ]; do payload="$payload="; done
+          claims=$(printf '%s' "$payload" | base64 -d)
+          ref=$(printf '%s' "$claims" | jq -r .job_workflow_ref)
+          sha=$(printf '%s' "$claims" | jq -r .job_workflow_sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "workflow_ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "repository=$(printf '%s' "$ref" | cut -d/ -f1-2)" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the auditor at the commit that is running
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.locate.outputs.repository }}
+          ref: ${{ steps.locate.outputs.sha }}
+          path: auditor
+          persist-credentials: false
+
+      # Read only. Nothing in this folder is ever installed, built or run.
+      - name: Check out the code being audited
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: subject
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the auditor's own dependencies
+        working-directory: auditor
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts --prod
+
+      - name: Install the scanners, pinned and checked
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
+          curl -sSfL -o "$RUNNER_TEMP/bin/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/bin/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/osv-scanner"
+
+      # A scanner that breaks must not stop the run: its check is reported as an
+      # error in the signed results, which is more honest than no results at all.
+      #
+      # The vendor writes every file in "subject", including files the scanners
+      # read as instructions. Each way of using one to hide a finding is closed
+      # below, and each was tested against the pinned scanner versions.
+      - name: Run the scanners
+        run: |
+          # GitHub starts this script so that it stops at the first command that
+          # fails. osv-scanner exits 1 when it finds something, which must not stop it.
+          set +e -uo pipefail
+          raw="$RUNNER_TEMP/raw"; mkdir -p "$raw"
+          subject_commit=$(git -C subject rev-parse HEAD)
+          echo "SUBJECT_COMMIT=$subject_commit" >> "$GITHUB_ENV"
+          echo "SUBJECT_TREE=$(git -C subject rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
+
+          # The scanners read the vendor's files, so they are started without the
+          # values used to ask GitHub for a signing identity. This is a small extra
+          # hurdle, not a sandbox: see "Limits of this version" in docs/results-format.md.
+          scan() { env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_RESULTS_URL "$@"; }
+
+          # Git itself lists every file with its type, so a vendor cannot hide a submodule
+          # with an oddly written .gitmodules file, or pass off a symlink as a folder.
+          # -z keeps every path exactly as committed. No file is left if git fails.
+          git -C subject ls-tree -r -z HEAD > "$raw/tree.txt" || rm -f "$raw/tree.txt"
+
+          # A .gitattributes line such as "secrets.pem -diff" makes git leave a file's
+          # contents out of the history the secret scanner reads. This file outranks
+          # every .gitattributes in the repository and turns that off.
+          echo '* diff' > subject/.git/info/attributes
+
+          # gitleaks honours an ignore file in the scanned folder whatever flags it is
+          # given, so the vendor's is moved out and counted by the auditor instead.
+          # --config stops the vendor's own rules file being used, and
+          # --ignore-gitleaks-allow stops "gitleaks:allow" comments hiding a finding.
+          #
+          # --log-opts names the audited commit, so the result depends on that commit's
+          # history alone and not on whatever other branches exist today. --remerge-diff
+          # shows what was added by hand inside a merge, which git leaves out by default.
+          if [ -f subject/.gitleaksignore ]; then mv subject/.gitleaksignore "$raw/vendor-gitleaksignore"; fi
+          echo "$GITLEAKS_VERSION" > "$raw/gitleaks.version"
+          scan "$RUNNER_TEMP/bin/gitleaks" git --no-banner --redact --ignore-gitleaks-allow \
+            --config auditor/config/gitleaks.toml \
+            --log-opts="--full-history --remerge-diff $subject_commit" \
+            --report-format json --report-path "$raw/gitleaks.json" --exit-code 0 subject
+          echo $? > "$raw/gitleaks.exit"
+
+          # --remerge-diff only works for a merge of two branches. If the history has a
+          # merge of three or more, say so, and the secrets check reports it. No file
+          # is left if git fails.
+          git -C subject rev-list --min-parents=3 --max-count=1 "$subject_commit" > "$raw/unread-merges.txt" || rm -f "$raw/unread-merges.txt"
+
+          # --config stops the vendor's own settings file being used, and --no-ignore
+          # stops a .gitignore entry hiding a committed lockfile. --no-call-analysis
+          # matters most: without it the scanner hands any Go code to the Go compiler.
+          echo "$OSV_SCANNER_VERSION" > "$raw/osv.version"
+          scan "$RUNNER_TEMP/bin/osv-scanner" scan source --recursive --no-ignore --no-call-analysis=all \
+            --config auditor/config/osv-scanner.toml \
+            --format json --output-file "$raw/osv.json" subject
+          echo $? > "$raw/osv.exit"
+          exit 0
+
+      - name: Write the results
+        working-directory: ${{ runner.temp }}
+        env:
+          AUDITOR_REPOSITORY: ${{ steps.locate.outputs.repository }}
+          AUDITOR_COMMIT: ${{ steps.locate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            node "$GITHUB_WORKSPACE/auditor/src/cli.ts" --subject "$GITHUB_WORKSPACE/subject" --raw raw --out out
+          cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Sign the result file to the public log
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          cosign version
-          cosign sign-blob --yes --bundle results.sigstore.json results.json
+      - name: Sign the results to the public log
+        working-directory: ${{ runner.temp }}/out
+        run: cosign sign-blob --yes --bundle results.sigstore.json results.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: closedproof-results
           path: |
-            ${{ runner.temp }}/results.json
-            ${{ runner.temp }}/results.sigstore.json
+            ${{ runner.temp }}/out/results.json
+            ${{ runner.temp }}/out/results.sigstore.json
           if-no-files-found: error
-          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: closedproof-private-report
+          path: ${{ runner.temp }}/out/report.json
+          if-no-files-found: error
+
+      - name: Say how to check it
+        working-directory: ${{ runner.temp }}/out
+        env:
+          WORKFLOW_REF: ${{ steps.locate.outputs.workflow_ref }}
+          AUDITOR_COMMIT: ${{ steps.locate.outputs.sha }}
+        run: |
+          {
+            echo "### Signed"
+            echo "Download the closedproof-results artifact, then run all three checks. A result counts only if all three hold."
+            echo
+            echo "1. The signature:"
+            echo '```'
+            echo "cosign verify-blob results.json --bundle results.sigstore.json \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
+            echo "  --certificate-identity 'https://github.com/$WORKFLOW_REF' \\"
+            echo "  --certificate-github-workflow-repository $(jq -r .subject.repository results.json) \\"
+            echo "  --certificate-github-workflow-sha $(jq -r .subject.commit results.json)"
+            echo '```'
+            echo "2. The machine. This must print github-hosted:"
+            echo '```'
+            echo "jq -r .verificationMaterial.certificate.rawBytes results.sigstore.json | base64 -d \\"
+            echo "  | openssl x509 -inform der -noout -text | grep -A1 1.3.6.1.4.1.57264.1.11"
+            echo '```'
+            echo "3. The auditor. Commit \`$AUDITOR_COMMIT\` must be on the main branch of the auditor's repository."
+          } >> "$GITHUB_STEP_SUMMARY"

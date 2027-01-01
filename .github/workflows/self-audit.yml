@@ -1,0 +1,19 @@
+# The auditor audits itself, with the same workflow a vendor calls. The results
+# are public, so anyone can check a real signed result without being a customer.
+name: Self audit
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  audit:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/audit.yml

@@ -1,0 +1,22 @@
+[
+  {
+    "RuleID": "private-key",
+    "Description": "Identified a Private Key, which may compromise cryptographic security and sensitive data encryption.",
+    "StartLine": 1,
+    "EndLine": 28,
+    "StartColumn": 1,
+    "EndColumn": 26,
+    "Match": "REDACTED",
+    "Secret": "REDACTED",
+    "File": "config/deploy.pem",
+    "SymlinkFile": "",
+    "Commit": "816f0af0a053955a04089f710c21dbfae0579459",
+    "Entropy": 6.0089884,
+    "Author": "Fixture",
+    "Email": "fixture@example.com",
+    "Date": "2027-01-01T10:09:55Z",
+    "Message": "Acme Notes 1.4.0",
+    "Tags": [],
+    "Fingerprint": "816f0af0a053955a04089f710c21dbfae0579459:config/deploy.pem:private-key:1"
+  }
+]

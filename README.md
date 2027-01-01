@@ -1,5 +1,49 @@
 # Closed Proof auditor
 
-Early spike. Not ready for use.
+Closed source. Open proof.
 
-This repository will hold the auditor that Closed Proof runs on GitHub-hosted machines against a vendor's private source. The result is signed by GitHub for this workflow at an exact commit, so anyone can check what ran without seeing the source.
+This is the auditor that Closed Proof runs against a vendor's private source code. It runs on a GitHub-hosted machine, reads the code without running it, and signs what it found to the public Sigstore log. The signature names this repository at an exact commit, so anyone can read what ran and check the result without seeing the vendor's source.
+
+Early version. It runs three checks on code. Checks on services, AI questions and a public record page come later.
+
+## Use it
+
+Add this workflow to the repository you want audited. Pin the auditor to a full commit hash.
+
+```yaml
+name: Closed Proof
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions: {}
+jobs:
+  audit:
+    permissions:
+      contents: read
+      id-token: write
+    uses: closedproof/auditor/.github/workflows/audit.yml@<40 character commit hash>
+```
+
+Each run leaves two artifacts:
+
+- `closedproof-results`: the public results file and its signature.
+- `closedproof-private-report`: where each finding is. This one stays with you.
+
+A failing check never fails your workflow run. The audit reports, it does not block.
+
+## What it checks
+
+- No known vulnerabilities in dependencies.
+- No secrets committed to the repository.
+- Dependencies come only from the audited commit or a public registry.
+
+What each check reads, what the results file holds and how to verify a signature are in [docs/results-format.md](docs/results-format.md).
+
+## The auditor audits itself
+
+Every change to `main`, and every day, this repository runs the same workflow on itself. See the "Self audit" runs under Actions for a real signed result you can check.
+
+## Licence
+
+To be decided.
