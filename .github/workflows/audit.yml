@@ -4,6 +4,11 @@ name: Audit
 
 on:
   workflow_call:
+    inputs:
+      sign:
+        description: Sign the results to the public Sigstore log. Set to false to run without signing.
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -29,11 +34,9 @@ jobs:
       # the branch, the commit, the calling workflow, the run and the time, and a
       # hash of the results that cannot be guessed.
       #
-      # A vendor who does not want that record sets a variable named CLOSEDPROOF_SIGN
-      # on the calling repository (or its organisation). Signing cannot be undone, so
-      # any value other than "true" turns it off: a mistyped "False" or "no" must not
-      # sign by accident.
-      SIGN: ${{ vars.CLOSEDPROOF_SIGN == '' || vars.CLOSEDPROOF_SIGN == 'true' }}
+      # A vendor who does not want that record writes "sign: false" under "with:" in
+      # their calling workflow, so the choice is in the one file that sets the audit up.
+      SIGN: ${{ inputs.sign }}
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
       OSV_SCANNER_VERSION: 2.8.1
@@ -199,8 +202,8 @@ jobs:
             node "$GITHUB_WORKSPACE/auditor/src/cli.ts" --subject "$GITHUB_WORKSPACE/subject" --raw raw --out out
           if [ "$SIGN" != "true" ]; then
             {
-              echo "> **Not signed.** The \`CLOSEDPROOF_SIGN\` variable turns signing off for this repository, so nothing left GitHub. This summary and the run's files can be seen by anyone who can read this repository. These results prove nothing to anyone else."
-              echo "> To sign runs, delete that variable in this repository's settings and run again."
+              echo "> **Not signed.** The calling workflow sets \`sign: false\`, so nothing left GitHub. This summary and the run's files can be seen by anyone who can read this repository. These results prove nothing to anyone else."
+              echo "> To sign runs, remove that line from the calling workflow and run again."
               echo
             } >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -79,7 +79,7 @@ The result is unsure when there is no pnpm lockfile, when the lockfile version i
 
 Every run is signed unless the vendor turns signing off. The signature goes to the public Sigstore log, which records the vendor's repository and whether it is private, the branch and the commit, the name of the calling workflow and its file, which run it was and the time, and a hash of `results.json`. The hash cannot be used to guess the results, because the results carry the hash of the private report, which holds a random value. So a signed run shows the world that an audit happened, and nothing about what it found. The vendor chooses who sees the results.
 
-A vendor turns signing off with a variable named `CLOSEDPROOF_SIGN` on the calling repository. Any value other than `true` turns it off. Every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing leaves GitHub. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
+A vendor turns signing off by writing `sign: false` under `with:` in their calling workflow. Every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing leaves GitHub. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
 
 Signed and unsigned runs share one count of run numbers, and a vendor need not show every result. So a gap between two results does not by itself mean something bad was hidden.
 
