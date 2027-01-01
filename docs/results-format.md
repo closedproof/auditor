@@ -15,7 +15,7 @@ Secret values are in neither file. The secret scanner is run with redaction on.
 | `auditor.repository`, `auditor.commit` | The auditor that ran, and its exact commit. Read that commit to see what ran. |
 | `subject.repository`, `subject.commit`, `subject.tree` | The repository that was audited, and the commit and file tree that were read. |
 | `run.id`, `run.attempt` | The GitHub Actions run and attempt number. A re-run keeps its id and gets the next attempt number. |
-| `run.number` | This run's place in the count of runs of the vendor's calling workflow: 1, 2, 3 and so on. A gap between two published results means a run was not published. |
+| `run.number` | This run's place in the count of runs of the vendor's calling workflow: 1, 2, 3 and so on. A gap between two results you are shown means a run you were not shown. |
 | `run.event` | What started the run, for example `push` or `schedule`. |
 | `run.callerWorkflow` | The workflow file in the vendor's repository that called the auditor. |
 | `run.createdAt` | When the results were written, in UTC. |
@@ -75,11 +75,13 @@ Git submodules, as git itself lists them, are also listed in `notAudited` and co
 
 The result is unsure when there is no pnpm lockfile, when the lockfile version is one the auditor does not read, when `.npmrc` has a line the auditor cannot read, when `pnpm-workspace.yaml` has registry settings, or when one of those three files is a symlink or has a twin whose name differs only by case.
 
-## Private and published runs
+## Signed and unsigned runs
 
-A run is private unless the calling repository has a variable named `CLOSEDPROOF_PUBLISH` set to exactly `true`. In a private run every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing leaves GitHub. The summary and files stay on the run page, where anyone who can read the repository can see them. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
+Every run is signed unless the vendor turns signing off. The signature goes to the public Sigstore log, which records the vendor's repository and whether it is private, the branch and the commit, the name of the calling workflow and its file, which run it was and the time, and a hash of `results.json`. The hash cannot be used to guess the results, because the results carry the hash of the private report, which holds a random value. So a signed run shows the world that an audit happened, and nothing about what it found. The vendor chooses who sees the results.
 
-Private and published runs share one count of run numbers, so a gap between two published results does not by itself mean a result was hidden.
+A vendor turns signing off by writing `sign: false` under `with:` in their calling workflow. Every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing leaves GitHub. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
+
+Signed and unsigned runs share one count of run numbers, and a vendor need not show every result. So a gap between two results does not by itself mean something bad was hidden.
 
 ## How to check a result
 

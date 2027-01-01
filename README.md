@@ -14,6 +14,11 @@ Add this workflow to the repository you want audited. Pin the auditor to a full 
 name: Closed Proof
 on:
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign this run to the public log
+        type: boolean
+        default: true
   push:
     tags: ['v*']
 permissions: {}
@@ -23,20 +28,26 @@ jobs:
       contents: read
       id-token: write
     uses: closedproof/auditor/.github/workflows/audit.yml@<40 character commit hash>
+    with:
+      sign: ${{ github.event_name != 'workflow_dispatch' || inputs.sign }}
 ```
 
 Each run leaves two artifacts:
 
-- `closedproof-results`: the public results file, and its signature once you publish.
+- `closedproof-results`: the public results file and its signature.
 - `closedproof-private-report`: where each finding is. This one stays with you.
 
 A failing check never fails your workflow run. The audit reports, it does not block.
 
-## Private until you publish
+## Every run is signed
 
-A run is private until you say otherwise. It does every check and leaves the summary and both files on the run page, but signs nothing. The summary and files can be seen by anyone who can read the repository, and by no one else.
+Each run signs its results to the public Sigstore log, from the first one. That gives you a history you can prove later: show anyone a past result and they can check it was really produced then.
 
-When you are ready to publish, add a variable named `CLOSEDPROOF_PUBLISH` with the value `true` to the repository (Settings, then Secrets and variables, then Actions, then Variables). From then on each run signs its results to the public Sigstore log. That cannot be undone: the log entry does not say what was found, but it names your repository and the commit for good.
+Signing does not show anyone what was found. The summary and both files stay on the run page, where only people who can read the repository can see them, until you hand them to someone. The log entry cannot be removed. It records your repository's name and that it is private, the branch and the commit, the name of your workflow and its file, which run it was and the time, and a hash of the results that cannot be guessed.
+
+To try a run without that record, start it by hand from the Actions tab and untick "Sign this run to the public log". The run does every check but signs nothing, and proves nothing to anyone else.
+
+To never sign, write `sign: false` in the workflow file in place of the `sign:` line above.
 
 ## What it checks
 

@@ -4,6 +4,11 @@ name: Audit
 
 on:
   workflow_call:
+    inputs:
+      sign:
+        description: Sign the results to the public Sigstore log. Set to false to run without signing.
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -24,12 +29,14 @@ jobs:
       contents: read
       id-token: write
     env:
-      # A run is private unless the calling repository (or its organisation) has a
-      # variable named CLOSEDPROOF_PUBLISH set to exactly "true". A private run does
-      # every check but signs nothing and publishes nothing, so a vendor can get set
-      # up and fix what is found first. Signing cannot be undone, so it is the one
-      # thing that has to be asked for.
-      PUBLISH: ${{ vars.CLOSEDPROOF_PUBLISH == 'true' }}
+      # Every run is signed, so a vendor's whole history can be proven later. Signing
+      # does not show anyone what was found: the public log records the repository,
+      # the branch, the commit, the calling workflow, the run and the time, and a
+      # hash of the results that cannot be guessed.
+      #
+      # A vendor who does not want that record writes "sign: false" under "with:" in
+      # their calling workflow, so the choice is in the one file that sets the audit up.
+      SIGN: ${{ inputs.sign }}
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
       OSV_SCANNER_VERSION: 2.8.1
@@ -193,20 +200,20 @@ jobs:
           set -euo pipefail
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             node "$GITHUB_WORKSPACE/auditor/src/cli.ts" --subject "$GITHUB_WORKSPACE/subject" --raw raw --out out
-          if [ "$PUBLISH" != "true" ]; then
+          if [ "$SIGN" != "true" ]; then
             {
-              echo "> **Private run.** Nothing was signed and nothing left GitHub. This summary and the run's files can be seen by anyone who can read this repository. These results prove nothing to anyone else."
-              echo "> To publish, add a variable named \`CLOSEDPROOF_PUBLISH\` with the value \`true\` in this repository's settings and run again."
+              echo "> **Not signed.** The calling workflow sets \`sign: false\`, so nothing left GitHub. This summary and the run's files can be seen by anyone who can read this repository. These results prove nothing to anyone else."
+              echo "> To sign runs, remove that line from the calling workflow and run again."
               echo
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: env.PUBLISH == 'true'
+        if: env.SIGN == 'true'
 
       - name: Sign the results to the public log
-        if: env.PUBLISH == 'true'
+        if: env.SIGN == 'true'
         working-directory: ${{ runner.temp }}/out
         run: cosign sign-blob --yes --bundle results.sigstore.json results.json
 
@@ -225,7 +232,7 @@ jobs:
           if-no-files-found: error
 
       - name: Say how to check it
-        if: env.PUBLISH == 'true'
+        if: env.SIGN == 'true'
         working-directory: ${{ runner.temp }}/out
         env:
           WORKFLOW_REF: ${{ steps.locate.outputs.workflow_ref }}
