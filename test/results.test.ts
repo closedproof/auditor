@@ -24,11 +24,11 @@ const meta: RunMeta = {
 const outcomes = [
   checkVulnerabilities({ json: fixture('osv-fake-product.json'), exitCode: 1, version: '2.8.1' }),
   checkSecrets({ json: fixture('gitleaks-fake-product.json'), exitCode: 0, version: '8.30.1', ignoreFile: null }),
-  checkOutsideCode({ pnpmLock: fixture('pnpm-lock-outside.yaml'), gitlinks: '', npmrc: null, pnpmWorkspace: null }),
+  checkOutsideCode({ pnpmLock: fixture('pnpm-lock-outside.yaml'), treeEntries: '', npmrc: null, pnpmWorkspace: null }),
 ];
 
 test('results carry the run, the checks in order, and the outside sources', () => {
-  const { results } = buildResults(meta, outcomes);
+  const { results } = buildResults(meta, outcomes, 'n'.repeat(64));
   expect(results.schema).toBe('closedproof.results/v0');
   expect(results.subject).toEqual(meta.subject);
   expect(results.checks.map((c) => [c.id, c.result])).toEqual([
@@ -40,7 +40,7 @@ test('results carry the run, the checks in order, and the outside sources', () =
 });
 
 test('details stay out of the results and go in the report', () => {
-  const { resultsJson, report } = buildResults(meta, outcomes);
+  const { resultsJson, report } = buildResults(meta, outcomes, 'n'.repeat(64));
   expect(resultsJson).not.toMatch(/GHSA|deploy\.pem|codeload|details/);
   expect(report.schema).toBe('closedproof.report/v0');
   expect(report.checks[1]).toMatchObject({ id: 'code/committed-secrets' });
@@ -48,15 +48,15 @@ test('details stay out of the results and go in the report', () => {
 });
 
 test('the results name the hash of the report, and both are stable text', () => {
-  const x = buildResults(meta, outcomes);
+  const x = buildResults(meta, outcomes, 'n'.repeat(64));
   expect(x.results.privateReport.sha256).toBe(createHash('sha256').update(x.reportJson).digest('hex'));
   expect(x.resultsJson.endsWith('\n')).toBe(true);
   expect(JSON.parse(x.resultsJson)).toEqual(x.results);
-  expect(buildResults(meta, outcomes).resultsJson).toBe(x.resultsJson);
+  expect(buildResults(meta, outcomes, 'n'.repeat(64)).resultsJson).toBe(x.resultsJson);
 });
 
 test('the summary shows every check and what was not audited', () => {
-  const md = renderSummary(buildResults(meta, outcomes).results);
+  const md = renderSummary(buildResults(meta, outcomes, 'n'.repeat(64)).results);
   for (const s of [
     'No known vulnerabilities in dependencies',
     '1 critical, 2 high, 2 moderate',
@@ -67,4 +67,11 @@ test('the summary shows every check and what was not audited', () => {
   ]) {
     expect(md).toContain(s);
   }
+});
+
+test('the report carries a random value so its public hash cannot be guessed from likely contents', () => {
+  const x = buildResults(meta, outcomes, 'n'.repeat(64));
+  expect(x.report.nonce).toBe('n'.repeat(64));
+  expect(x.resultsJson).not.toContain('n'.repeat(64));
+  expect(buildResults(meta, outcomes, 'm'.repeat(64)).results.privateReport.sha256).not.toBe(x.results.privateReport.sha256);
 });

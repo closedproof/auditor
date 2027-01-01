@@ -11,10 +11,10 @@ const gitlink = '160000 commit 0123456789abcdef0123456789abcdef01234567\tvendor/
 
 type Input = Parameters<typeof checkOutsideCode>[0];
 const run = (input: Partial<Input>) =>
-  checkOutsideCode({ pnpmLock: clean, gitlinks: '', npmrc: null, pnpmWorkspace: null, ...input });
+  checkOutsideCode({ pnpmLock: clean, treeEntries: '', npmrc: null, pnpmWorkspace: null, ...input });
 
 test('lists packages and submodules that come from outside, and fails', () => {
-  const o = run({ pnpmLock: outside, gitlinks: gitlink });
+  const o = run({ pnpmLock: outside, treeEntries: gitlink });
   expect(o.check).toMatchObject({
     id: 'code/outside-code',
     kind: 'rule',
@@ -57,7 +57,7 @@ test('no pnpm lockfile is unsure', () => {
 });
 
 test('a submodule alone still fails', () => {
-  expect(run({ pnpmLock: null, gitlinks: gitlink }).check).toMatchObject({
+  expect(run({ pnpmLock: null, treeEntries: gitlink }).check).toMatchObject({
     result: 'fail',
     summary: '1 submodule comes from outside',
   });
@@ -83,11 +83,11 @@ test.each([["lockfileVersion: '9.0'\npackages:\n  - a\n"], ['just a string'], ["
 );
 
 test('a missing submodule list is an error, never a pass', () => {
-  expect(run({ gitlinks: null }).check).toMatchObject({
+  expect(run({ treeEntries: null }).check).toMatchObject({
     result: 'error',
     summary: 'The list of submodules could not be read',
   });
-  expect(run({ gitlinks: 'garbage line\n' }).check.result).toBe('error');
+  expect(run({ treeEntries: 'garbage line\n' }).check.result).toBe('error');
 });
 
 test('only a plain registry entry counts as from the registry', () => {
@@ -149,6 +149,72 @@ test('registry settings in the workspace file are not read yet, so the check is 
 });
 
 test('everything found is listed together', () => {
-  const o = run({ pnpmLock: outside, gitlinks: gitlink, npmrc: '@acme:registry=https://npm.acme.example/\n' });
+  const o = run({ pnpmLock: outside, treeEntries: gitlink, npmrc: '@acme:registry=https://npm.acme.example/\n' });
   expect(o.check.summary).toBe('2 packages, 1 submodule and 1 registry come from outside');
+});
+
+// The cases below are ways a vendor could word a file so a naive reader misses it.
+
+test('a registry key written with quotes, or on an old Mac line ending, is still seen', () => {
+  expect(run({ npmrc: '"registry"=https://npm.acme.example\n' }).check.result).toBe('fail');
+  expect(run({ npmrc: "'@acme:registry' = https://npm.acme.example\n" }).notAudited).toEqual([
+    { kind: 'registry', name: '@acme' },
+  ]);
+  expect(run({ npmrc: 'save-exact=true\rregistry=https://npm.acme.example\r' }).check.result).toBe('fail');
+});
+
+test('a line in .npmrc that is not a setting makes the check unsure', () => {
+  expect(run({ npmrc: '[section]\nsave-exact=true\n' }).check).toMatchObject({
+    result: 'unsure',
+    summary: 'A line in .npmrc could not be read',
+  });
+  expect(run({ npmrc: '; a comment\n# another\n\nsave-exact=true\n' }).check.result).toBe('pass');
+});
+
+test('a dependency with no entry saying where it comes from is an error', () => {
+  const lock = (packages: string) =>
+    `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      thing:\n        specifier: ^1.0.0\n        version: 1.0.0(peer@2.0.0)\n      other:\n        specifier: npm:renamed@3.0.0\n        version: renamed@3.0.0\npackages:\n${packages}`;
+  const entry = (key: string) => `  ${key}:\n    resolution: {integrity: sha512-abc}\n`;
+  expect(run({ pnpmLock: lock(entry('thing@1.0.0') + entry('renamed@3.0.0')) }).check.result).toBe('pass');
+  expect(run({ pnpmLock: lock(entry('renamed@3.0.0')) }).check).toMatchObject({
+    result: 'error',
+    summary: 'The lockfile could not be read',
+  });
+});
+
+test("the auditor's own lockfile is read without trouble", () => {
+  const own = readFileSync(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
+  expect(run({ pnpmLock: own }).check).toMatchObject({ result: 'pass', summary: 'None' });
+});
+
+test('registry settings in the workspace file are found however the key is written', () => {
+  const unsure = (pnpmWorkspace: string) => run({ pnpmWorkspace }).check.result;
+  expect(unsure('"r\\u0065gistries":\n  default: https://npm.acme.example\n')).toBe('unsure');
+  expect(unsure('settings:\n  registry: https://npm.acme.example\n')).toBe('unsure');
+  expect(unsure('packages: [unclosed')).toBe('unsure');
+  expect(unsure('packages:\n  - registry-tools\n')).toBe('pass');
+});
+
+test('a link to a folder inside the repository that is really a symlink is outside code', () => {
+  const lock = (target: string) =>
+    `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      shared:\n        specifier: link:${target}\n        version: link:${target}\n`;
+  const symlink = (path: string) => `120000 blob 0123456789abcdef0123456789abcdef01234567\t${path}\n`;
+  expect(run({ pnpmLock: lock('packages/shared'), treeEntries: symlink('packages/shared') })).toMatchObject({
+    check: { result: 'fail', summary: '1 package comes from outside', counts: { submodules: 0 } },
+    notAudited: [{ kind: 'path', name: 'shared' }],
+  });
+  expect(run({ pnpmLock: lock('vendor/lib'), treeEntries: symlink('vendor') }).check.result).toBe('fail');
+  expect(run({ pnpmLock: lock('packages/shared'), treeEntries: symlink('docs/latest') }).check.result).toBe('pass');
+});
+
+test('addresses are recorded without any sign-in details', () => {
+  const o = run({
+    npmrc: 'registry=https://user:tok3n@npm.acme.example/path/?auth=tok3n\n',
+    pnpmLock: `lockfileVersion: '9.0'\npackages:\n  thing@1.0.0:\n    resolution: {integrity: sha512-abc, tarball: 'https://user:tok3n@dl.acme.example/thing.tgz?key=tok3n'}\n`,
+  });
+  expect(o.details).toEqual([
+    { kind: 'tarball', name: 'thing', source: 'https://dl.acme.example/thing.tgz' },
+    { kind: 'registry', name: 'default registry', source: 'https://npm.acme.example/path' },
+  ]);
+  expect(JSON.stringify(o)).not.toContain('tok3n');
 });

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkOutsideCode } from './checks/outside-code.ts';
@@ -66,7 +67,7 @@ export function main(argv: string[], env: Record<string, string | undefined>): n
     checkSecrets({ ...scannerInput(raw, 'gitleaks'), ignoreFile: readOrNull(join(raw, 'vendor-gitleaksignore')) }),
     checkOutsideCode({
       pnpmLock: readOrNull(join(subject, 'pnpm-lock.yaml')),
-      gitlinks: readOrNull(join(raw, 'gitlinks.txt')),
+      treeEntries: readOrNull(join(raw, 'tree.txt')),
       npmrc: readOrNull(join(subject, '.npmrc')),
       pnpmWorkspace: readOrNull(join(subject, 'pnpm-workspace.yaml')),
     }),
@@ -84,6 +85,7 @@ export function main(argv: string[], env: Record<string, string | undefined>): n
       },
     },
     outcomes,
+    randomBytes(32).toString('hex'),
   );
 
   mkdirSync(out, { recursive: true });

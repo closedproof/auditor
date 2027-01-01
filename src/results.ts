@@ -12,9 +12,14 @@ const toText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 export function buildResults(
   meta: RunMeta,
   outcomes: CheckOutcome[],
+  nonce: string,
 ): { results: Results; resultsJson: string; report: Report; reportJson: string } {
   const report: Report = {
     schema: 'closedproof.report/v0',
+    // The report's hash is public. Without a random value in the report, anyone
+    // could guess likely contents (which package, which advisory) and confirm a
+    // guess by hashing it. The nonce makes the hash say nothing on its own.
+    nonce,
     subject: meta.subject,
     checks: outcomes.map((o) => ({ id: o.check.id, details: o.details })),
   };

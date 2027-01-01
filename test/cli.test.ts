@@ -45,7 +45,7 @@ function fakeProduct() {
   writeFileSync(join(raw, 'gitleaks.exit'), '0\n');
   writeFileSync(join(raw, 'gitleaks.version'), '8.30.1\n');
   copyFileSync(join(fixtures, 'pnpm-lock-outside.yaml'), join(subject, 'pnpm-lock.yaml'));
-  writeFileSync(join(raw, 'gitlinks.txt'), gitlink);
+  writeFileSync(join(raw, 'tree.txt'), gitlink);
 }
 
 test('writes the three files for the fake product', () => {
@@ -103,4 +103,14 @@ test('refuses when a required value is missing', () => {
 
 test('refuses when an argument is missing', () => {
   expect(main(['--subject', subject, '--raw', raw], env)).toBe(1);
+});
+
+test('each run gives the report a different random value', () => {
+  fakeProduct();
+  main(args(), env);
+  const first = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).nonce;
+  main(args(), env);
+  const second = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).nonce;
+  expect(first).toMatch(/^[0-9a-f]{64}$/);
+  expect(second).not.toBe(first);
 });

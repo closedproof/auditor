@@ -49,6 +49,7 @@ export interface Results extends RunMeta {
 /** The private report. It stays with the vendor. The results file names its hash. */
 export interface Report {
   schema: 'closedproof.report/v0';
+  nonce: string;
   subject: RunMeta['subject'];
   checks: { id: string; details: unknown[] }[];
 }

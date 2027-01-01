@@ -3,7 +3,7 @@
 An audit produces two files.
 
 - `results.json` is public. It is the file that gets signed. It holds counts, and the names of anything the product depends on that the audit did not read.
-- `report.json` is private. It says where each finding is: which package, which file and line, which commit. It stays with the vendor. The results file carries its SHA-256 hash, so if a vendor shows you the report you can confirm it is the one the audit produced.
+- `report.json` is private. It says where each finding is: which package, which file and line, which commit. It stays with the vendor. The results file carries its SHA-256 hash, so if a vendor shows you the report you can confirm it is the one the audit produced. The report holds a random value, so the public hash cannot be used to guess what is in it.
 
 Secret values are in neither file. The secret scanner is run with redaction on.
 
@@ -50,15 +50,19 @@ A vendor can accept a finding by listing its fingerprint in a `.gitleaksignore` 
 Looks for code the product depends on that does not come from the audited commit or from the public npm registry.
 
 - Packages in the pnpm lockfile that are fetched from a git repository or a download address.
-- Dependencies linked from a folder outside the repository.
+- Dependencies linked from a folder outside the repository, or through a symlink.
 - Git submodules, as git itself lists them.
 - Package registries other than the public npm registry set in `.npmrc`.
 
-Anything found is a fail, and is listed by name in `notAudited`. The result is unsure when there is no pnpm lockfile, when the lockfile version is one the auditor does not read, or when `pnpm-workspace.yaml` has registry settings.
+Anything found is a fail, and is listed by name in `notAudited`. The result is unsure when there is no pnpm lockfile, when the lockfile version is one the auditor does not read, when `.npmrc` has a line the auditor cannot read, or when `pnpm-workspace.yaml` has registry settings.
 
 ## How to check a result
 
 You need `results.json`, `results.sigstore.json` and the free [cosign](https://github.com/sigstore/cosign) tool. You do not need to trust Closed Proof, the vendor, or this page.
+
+A result counts only if all three checks below hold.
+
+### 1. The signature
 
 ```
 cosign verify-blob results.json --bundle results.sigstore.json \
@@ -76,7 +80,9 @@ For the auditor's own self audit the identity ends differently, because the work
   --certificate-identity "https://github.com/closedproof/auditor/.github/workflows/audit.yml@refs/heads/main"
 ```
 
-Then confirm the run was on a GitHub-hosted machine. cosign has no option for this, so read it from the certificate:
+### 2. The machine
+
+The whole audit runs in one job, and the certificate records what kind of machine ran it. cosign has no option to check this, so read it from the certificate:
 
 ```
 jq -r .verificationMaterial.certificate.rawBytes results.sigstore.json | base64 -d \
@@ -84,6 +90,12 @@ jq -r .verificationMaterial.certificate.rawBytes results.sigstore.json | base64 
 ```
 
 It must say `github-hosted`. If it says `self-hosted`, the audit ran on a machine the vendor controls and the result proves nothing.
+
+### 3. The auditor
+
+`auditor.commit` must be a commit on the `main` branch of `closedproof/auditor`. Check it there yourself. Do not take the results file's word for it.
+
+This matters because GitHub lets a workflow be called at any commit it can reach through a repository, including a commit that only exists in someone's fork. A vendor could fork the auditor, change it to pass everything, and call that commit under the auditor's name. The signature would look right. Only a commit on `main` is the real auditor.
 
 ## Limits of this version
 

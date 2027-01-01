@@ -36,6 +36,21 @@ function outcome(result: CheckResult, summary: string, details: Detail[]): Check
   };
 }
 
+/**
+ * Addresses go in the private report, which a vendor may hand to a customer. A
+ * sign-in name, token or query string in an address must not travel with it.
+ */
+function safeSource(value: unknown): string {
+  const text = String(value ?? '');
+  if (!text.includes('://')) return text;
+  try {
+    const url = new URL(text);
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return 'an address that could not be read';
+  }
+}
+
 /** "left-pad@https://..." and "@scope/thing@1.0.0" both name the package before the version. */
 function packageName(key: string): string {
   const at = key.indexOf('@', 1);
@@ -56,11 +71,10 @@ function outsidePackages(packages: Record<string, unknown>): Detail[] {
     const r = isMapping(entry) ? entry.resolution : undefined;
     if (isFromPublicRegistry(r)) continue;
     const fields = isMapping(r) ? r : {};
-    const source = fields.tarball ?? fields.url ?? fields.repo ?? fields.directory ?? '';
     found.push({
       kind: fields.gitHosted === true || fields.type === 'git' ? 'git' : 'tarball',
       name: packageName(key),
-      source: String(source),
+      source: safeSource(fields.tarball ?? fields.url ?? fields.repo ?? fields.directory),
     });
   }
   return found;
@@ -70,9 +84,13 @@ function outsidePackages(packages: Record<string, unknown>): Detail[] {
  * A linked or file dependency never appears under "packages". It is inside the
  * audited commit only if its folder is inside the repository.
  */
-function linkedFromOutside(importers: Record<string, unknown>): { outside: Detail[]; hasRegistryDependency: boolean } {
+function linkedFromOutside(importers: Record<string, unknown>, packages: Record<string, unknown>, symlinks: Set<string>): Detail[] {
   const outside: Detail[] = [];
-  let hasRegistryDependency = false;
+  // A folder reached through a symlink can point anywhere on the vendor's machine.
+  const throughSymlink = (target: string) => {
+    const parts = target.split('/');
+    return parts.some((_, i) => symlinks.has(parts.slice(0, i + 1).join('/')));
+  };
   for (const [importer, entry] of Object.entries(importers)) {
     if (!isMapping(entry)) throw new Unreadable();
     for (const group of DEPENDENCY_GROUPS) {
@@ -83,20 +101,23 @@ function linkedFromOutside(importers: Record<string, unknown>): { outside: Detai
         const version = isMapping(dep) ? String(dep.version ?? '') : '';
         const link = version.match(/^(?:link|file):(.*)$/);
         if (!link) {
-          hasRegistryDependency = true;
+          // Every other dependency must have an entry under "packages" saying where
+          // it comes from. Without one, nothing here can vouch for it.
+          const plain = version.replace(/\(.*$/, '');
+          if (!(`${name}@${plain}` in packages) && !(plain in packages)) throw new Unreadable();
           continue;
         }
         const target = posix.normalize(posix.join(importer, link[1]!));
-        if (posix.isAbsolute(link[1]!) || target === '..' || target.startsWith('../')) {
-          outside.push({ kind: 'path', name, source: version });
+        if (posix.isAbsolute(link[1]!) || target === '..' || target.startsWith('../') || throughSymlink(target)) {
+          outside.push({ kind: 'path', name, source: safeSource(version) });
         }
       }
     }
   }
-  return { outside, hasRegistryDependency };
+  return outside;
 }
 
-function readLockfile(pnpmLock: string): { outside: Detail[]; supported: boolean } {
+function readLockfile(pnpmLock: string, symlinks: Set<string>): { outside: Detail[]; supported: boolean } {
   let lock: unknown;
   try {
     lock = parse(pnpmLock);
@@ -107,39 +128,69 @@ function readLockfile(pnpmLock: string): { outside: Detail[]; supported: boolean
   if (!SUPPORTED_LOCKFILE_VERSIONS.includes(String(lock.lockfileVersion))) return { outside: [], supported: false };
 
   const importers = lock.importers ?? {};
-  const packages = lock.packages;
-  if (!isMapping(importers) || (packages !== undefined && !isMapping(packages))) throw new Unreadable();
-  const linked = linkedFromOutside(importers);
-  // Dependencies are declared but nothing says where they come from.
-  if (packages === undefined && linked.hasRegistryDependency) throw new Unreadable();
-  return { outside: [...outsidePackages(packages ?? {}), ...linked.outside], supported: true };
+  const packages = lock.packages ?? {};
+  if (!isMapping(importers) || !isMapping(packages)) throw new Unreadable();
+  return { outside: [...outsidePackages(packages), ...linkedFromOutside(importers, packages, symlinks)], supported: true };
 }
 
-/** Reads the submodule lines of `git ls-tree -r HEAD`. Git decides what is a submodule. */
-function readGitlinks(gitlinks: string): Detail[] {
-  return gitlinks
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .map((line) => {
-      const m = line.match(/^160000 commit ([0-9a-f]{40,64})\t(.+)$/);
-      if (!m) throw new Unreadable();
-      return { kind: 'submodule', name: m[2]!, source: m[1]! } satisfies Detail;
-    });
-}
-
-/** Any registry set in .npmrc that is not the public npm registry. */
-function otherRegistries(npmrc: string): Detail[] {
-  const found: Detail[] = [];
-  for (const line of npmrc.split(/\r?\n/)) {
-    const m = line.match(/^\s*([^#;=\s][^=]*?)\s*=\s*(.*?)\s*$/);
-    if (!m) continue;
-    const key = m[1]!;
-    if (key !== 'registry' && !key.endsWith(':registry')) continue;
-    const url = m[2]!.replace(/^["']|["']$/g, '').replace(/\/+$/, '');
-    if (url === PUBLIC_REGISTRY) continue;
-    found.push({ kind: 'registry', name: key === 'registry' ? 'default registry' : key.slice(0, -':registry'.length), source: url });
+/**
+ * Reads the submodule (160000) and symlink (120000) lines of `git ls-tree -r HEAD`.
+ * Git decides what is a submodule or a symlink, not a file the vendor writes.
+ */
+function readTreeEntries(treeEntries: string): { modules: Detail[]; symlinks: Set<string> } {
+  const modules: Detail[] = [];
+  const symlinks = new Set<string>();
+  for (const line of treeEntries.split('\n')) {
+    if (line.trim() === '') continue;
+    const m = line.match(/^(160000 commit|120000 blob) ([0-9a-f]{40,64})\t(.+)$/);
+    if (!m) throw new Unreadable();
+    if (m[1] === '120000 blob') symlinks.add(m[3]!);
+    else modules.push({ kind: 'submodule', name: m[3]!, source: m[2]! });
   }
-  return found;
+  return { modules, symlinks };
+}
+
+const unquote = (text: string) => text.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+
+/**
+ * Any registry set in .npmrc that is not the public npm registry. A line that is
+ * not a comment and not a plain "key = value" is reported, because npm may read
+ * it in a way this does not.
+ */
+function readNpmrc(npmrc: string): { registries: Detail[]; understood: boolean } {
+  const registries: Detail[] = [];
+  let understood = true;
+  for (const line of npmrc.split(/[\r\n]+/)) {
+    if (/^\s*([#;].*)?$/.test(line)) continue;
+    const eq = line.indexOf('=');
+    const key = eq === -1 ? '' : unquote(line.slice(0, eq));
+    if (key === '' || key.startsWith('[')) {
+      understood = false;
+      continue;
+    }
+    if (key !== 'registry' && !key.endsWith(':registry')) continue;
+    const url = unquote(line.slice(eq + 1)).replace(/\/+$/, '');
+    if (url === PUBLIC_REGISTRY) continue;
+    registries.push({
+      kind: 'registry',
+      name: key === 'registry' ? 'default registry' : key.slice(0, -':registry'.length),
+      source: safeSource(url),
+    });
+  }
+  return { registries, understood };
+}
+
+/** True when pnpm-workspace.yaml has a registry setting under any key, or cannot be read. */
+function workspaceSetsRegistry(pnpmWorkspace: string): boolean {
+  const mentions = (value: unknown): boolean =>
+    Array.isArray(value)
+      ? value.some(mentions)
+      : isMapping(value) && Object.entries(value).some(([key, inner]) => /registr/i.test(key) || mentions(inner));
+  try {
+    return mentions(parse(pnpmWorkspace));
+  } catch {
+    return true;
+  }
 }
 
 function describe(details: Detail[]): string {
@@ -155,27 +206,28 @@ function describe(details: Detail[]): string {
 
 export function checkOutsideCode(input: {
   pnpmLock: string | null;
-  gitlinks: string | null;
+  treeEntries: string | null;
   npmrc: string | null;
   pnpmWorkspace: string | null;
 }): CheckOutcome {
+  let tree: ReturnType<typeof readTreeEntries>;
+  try {
+    if (input.treeEntries === null) throw new Unreadable();
+    tree = readTreeEntries(input.treeEntries);
+  } catch {
+    return outcome('error', 'The list of submodules could not be read', []);
+  }
   let lock = { outside: [] as Detail[], supported: true };
   if (input.pnpmLock !== null) {
     try {
-      lock = readLockfile(input.pnpmLock);
+      lock = readLockfile(input.pnpmLock, tree.symlinks);
     } catch {
       return outcome('error', 'The lockfile could not be read', []);
     }
   }
-  let modules: Detail[];
-  try {
-    if (input.gitlinks === null) throw new Unreadable();
-    modules = readGitlinks(input.gitlinks);
-  } catch {
-    return outcome('error', 'The list of submodules could not be read', []);
-  }
+  const npmrc = readNpmrc(input.npmrc ?? '');
 
-  const details = [...lock.outside, ...modules, ...otherRegistries(input.npmrc ?? '')];
+  const details = [...lock.outside, ...tree.modules, ...npmrc.registries];
   if (details.length > 0) return outcome('fail', describe(details), details);
 
   // Nothing was found, but only say "pass" when everything could be read.
@@ -183,7 +235,8 @@ export function checkOutsideCode(input: {
     return outcome('unsure', 'No pnpm lockfile found. Other package managers are not supported yet', []);
   }
   if (!lock.supported) return outcome('unsure', 'This pnpm lockfile version is not supported yet', []);
-  if (/registr/i.test(input.pnpmWorkspace ?? '')) {
+  if (!npmrc.understood) return outcome('unsure', 'A line in .npmrc could not be read', []);
+  if (input.pnpmWorkspace !== null && workspaceSetsRegistry(input.pnpmWorkspace)) {
     return outcome('unsure', 'Registry settings in pnpm-workspace.yaml are not read yet', []);
   }
   return outcome('pass', 'None', []);
