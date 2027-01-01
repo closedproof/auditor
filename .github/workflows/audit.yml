@@ -109,7 +109,8 @@ jobs:
           # fails. osv-scanner exits 1 when it finds something, which must not stop it.
           set +e -uo pipefail
           raw="$RUNNER_TEMP/raw"; mkdir -p "$raw"
-          echo "SUBJECT_COMMIT=$(git -C subject rev-parse HEAD)" >> "$GITHUB_ENV"
+          subject_commit=$(git -C subject rev-parse HEAD)
+          echo "SUBJECT_COMMIT=$subject_commit" >> "$GITHUB_ENV"
           echo "SUBJECT_TREE=$(git -C subject rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
           # The scanners read the vendor's files, so they are started without the
@@ -131,10 +132,15 @@ jobs:
           # given, so the vendor's is moved out and counted by the auditor instead.
           # --config stops the vendor's own rules file being used, and
           # --ignore-gitleaks-allow stops "gitleaks:allow" comments hiding a finding.
+          #
+          # --log-opts names the audited commit, so the result depends on that commit's
+          # history alone and not on whatever other branches exist today. --remerge-diff
+          # shows what was added by hand inside a merge, which git leaves out by default.
           if [ -f subject/.gitleaksignore ]; then mv subject/.gitleaksignore "$raw/vendor-gitleaksignore"; fi
           echo "$GITLEAKS_VERSION" > "$raw/gitleaks.version"
           scan "$RUNNER_TEMP/bin/gitleaks" git --no-banner --redact --ignore-gitleaks-allow \
             --config auditor/config/gitleaks.toml \
+            --log-opts="--full-history --remerge-diff $subject_commit" \
             --report-format json --report-path "$raw/gitleaks.json" --exit-code 0 subject
           echo $? > "$raw/gitleaks.exit"
 

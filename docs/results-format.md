@@ -41,7 +41,7 @@ The vendor's own osv-scanner settings file is not used.
 
 ### `code/committed-secrets`
 
-Runs gitleaks with its standard rules over the full git history. The vendor's own gitleaks settings file is not used.
+Runs gitleaks with its standard rules over the full history of the audited commit, including changes made by hand inside a merge. Other branches are not read, so the result depends on the audited commit alone. The vendor's own gitleaks settings file, inline allow comments and git attributes are not honoured.
 
 A vendor can accept a finding by listing its fingerprint in a `.gitleaksignore` file. The auditor does not let the scanner apply that file. It counts the accepted findings itself and publishes the number, so a vendor can accept a finding but never silently. `counts.found` is everything the scanner found and `counts.accepted` is how many the vendor accepted. The check passes when every finding has been accepted.
 
