@@ -39,10 +39,13 @@ export interface RunMeta {
   run: { id: string; number: number; attempt: number; event: string; callerWorkflow: string; createdAt: string };
 }
 
+/** A check as published: its public line, and the hash of its own part of the private report. */
+export type PublishedCheck = Check & { detailsSha256: string };
+
 /** The public results file. This is the file that gets signed. */
 export interface Results extends RunMeta {
   schema: 'closedproof.results/v0';
-  checks: Check[];
+  checks: PublishedCheck[];
   notAudited: NotAudited[];
   privateReport: { sha256: string };
 }
@@ -52,5 +55,6 @@ export interface Report {
   schema: 'closedproof.report/v0';
   nonce: string;
   subject: RunMeta['subject'];
-  checks: { id: string; details: unknown[] }[];
+  /** Each part has a random value of its own, so one part can be shown without the others. */
+  checks: { id: string; nonce: string; details: unknown[] }[];
 }

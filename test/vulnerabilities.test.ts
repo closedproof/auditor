@@ -29,6 +29,8 @@ test('counts findings by severity and fails', () => {
     files: ['pnpm-lock.yaml'],
     accepted: false,
     developmentOnly: false,
+    summary: '',
+    fixedIn: [],
   });
   expect(o.notAudited).toEqual([]);
 });
@@ -85,7 +87,7 @@ test('a package listing vulnerabilities without groups is still counted', () => 
     '{"results":[{"packages":[{"package":{"name":"x","version":"1.0.0"},"vulnerabilities":[{"id":"A-1"},{"id":"A-2"}]}]}]}';
   const o = run(j, 1);
   expect(o.check).toMatchObject({ result: 'fail', summary: '2 unknown severity', counts: { unknown: 2 } });
-  expect(o.details[0]).toEqual({ package: 'x', version: '1.0.0', ids: ['A-1'], severity: 'unknown', score: '', files: [''], accepted: false, developmentOnly: false });
+  expect(o.details[0]).toEqual({ package: 'x', version: '1.0.0', ids: ['A-1'], severity: 'unknown', score: '', files: [''], accepted: false, developmentOnly: false, summary: '', fixedIn: [] });
 });
 
 const source = (path: string, ...packages: string[]) => `{"source":{"path":"${path}"},"packages":[${packages.join(',')}]}`;
@@ -189,4 +191,65 @@ test('accepted and development-only findings together are still not a pass', () 
     result: 'accepted',
     summary: '1 critical, 1 moderate, 1 accepted by the vendor, 1 only in development dependencies',
   });
+});
+
+/** An advisory as the scanner lists it beside a package: its title and the versions each affected package is fixed in. */
+const advisory = (id: string, summary: string | undefined, fixed: Record<string, string[]>) => ({
+  id,
+  summary,
+  affected: Object.entries(fixed).map(([name, versions]) => ({
+    package: { name, ecosystem: 'npm' },
+    ranges: versions.map((version) => ({ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: version }] })),
+  })),
+});
+const withAdvisories = (groups: string[][], advisories: unknown[]) =>
+  JSON.stringify({
+    results: [
+      {
+        source: { path: '/subject/pnpm-lock.yaml' },
+        packages: [
+          {
+            package: { name: 'x', version: '1.0.0', ecosystem: 'npm' },
+            groups: groups.map((ids) => ({ ids, max_severity: '7.5' })),
+            vulnerabilities: advisories,
+          },
+        ],
+      },
+    ],
+  });
+
+test("the report says what each vulnerability is and which versions fix it", () => {
+  const json = withAdvisories([['A-1'], ['A-2']], [
+    advisory('A-1', 'x reads past the end of its input', { x: ['1.0.1', '2.0.3'] }),
+    advisory('A-2', 'x can be made to loop for ever', { x: ['1.2.0'] }),
+  ]);
+  expect(run(json, 1).details).toMatchObject([
+    { ids: ['A-1'], summary: 'x reads past the end of its input', fixedIn: ['1.0.1', '2.0.3'] },
+    { ids: ['A-2'], summary: 'x can be made to loop for ever', fixedIn: ['1.2.0'] },
+  ]);
+});
+
+test('versions that fix another package named in the same advisory are left out', () => {
+  const json = withAdvisories([['A-1']], [advisory('A-1', 'a flaw in two packages', { y: ['9.9.9'], x: ['1.0.1'] })]);
+  expect(run(json, 1).details).toMatchObject([{ fixedIn: ['1.0.1'] }]);
+});
+
+test('advisories grouped as one finding share one title and one list of fixes', () => {
+  const json = withAdvisories([['A-1', 'B-1']], [
+    advisory('A-1', undefined, { x: ['1.0.1'] }),
+    advisory('B-1', 'the same flaw, from another database', { x: ['1.0.1', '1.1.0'] }),
+  ]);
+  expect(run(json, 1).details).toMatchObject([{ summary: 'the same flaw, from another database', fixedIn: ['1.0.1', '1.1.0'] }]);
+});
+
+test('a vulnerability with no fixed version says so with an empty list', () => {
+  const json = withAdvisories([['A-1']], [{ id: 'A-1', summary: 'no fix yet', affected: [{ package: { name: 'x', ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }] }] }] }]);
+  expect(run(json, 1).details).toMatchObject([{ summary: 'no fix yet', fixedIn: [] }]);
+});
+
+test('advisory text in an unexpected shape is left out, and the finding still counts', () => {
+  const json = withAdvisories([['A-1']], [{ id: 'A-1', summary: { not: 'text' }, affected: 'nothing' }, 'not an advisory']);
+  const o = run(json, 1);
+  expect(o.check).toMatchObject({ result: 'fail', counts: { high: 1 } });
+  expect(o.details).toMatchObject([{ summary: '', fixedIn: [] }]);
 });

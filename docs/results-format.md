@@ -23,7 +23,7 @@ Secret values are in neither file. The secret scanner is run with redaction on.
 | `notAudited` | Things the product depends on that come from outside the audited commit. Each has a `kind` (`git`, `tarball`, `path`, `submodule` or `registry`) and a `name`. |
 | `privateReport.sha256` | The hash of `report.json`. |
 
-Each check has an `id`, a `title`, a `kind` (always `rule` in this version: a fixed rule, not a judgement), a `result`, a one-line `summary`, `counts`, and the `tool` that produced it with its version.
+Each check has an `id`, a `title`, a `kind` (always `rule` in this version: a fixed rule, not a judgement), a `result`, a one-line `summary`, `counts`, the `tool` that produced it with its version, and `detailsSha256`, the hash of that check's own part of the report.
 
 A result is one of five words.
 
@@ -32,6 +32,26 @@ A result is one of five words.
 - `accepted`: the check found something, and every finding was set aside on the vendor's word: the vendor openly accepted it, or their package files mark it as used in development only. The numbers are in `counts`. This is not a pass. The vulnerabilities check and the secrets check can give it.
 - `unsure`: the check could not tell. This is never counted as a pass.
 - `error`: the check did not finish. This is never counted as a pass.
+
+## report.json
+
+The report has one part per check, in the same order as the results. Each part has the check's `id`, a random value (`nonce`) and the `details`: one entry per finding.
+
+For a vulnerability the entry gives the package, its version, the advisory ids, the severity and score, the dependency files that list it, whether it was accepted, whether it is development-only, the advisory's title (`summary`), and every version the advisories name as fixed (`fixedIn`, empty when no fix is known). The title and fixed versions are copied from the advisory database as they are. Which fixed version suits a product is for the vendor to judge.
+
+For a secret the entry gives the rule, the file and line, the commit, and whether it was accepted. Never the secret itself.
+
+### Showing the details of one check
+
+A vendor can show the details of one check and keep the others back. Each part of the report has its own hash in the results (`detailsSha256`) and its own random value, so showing one part gives nothing away about another.
+
+To check a part you were given, print it as one line of compact JSON and hash it. With the whole report, for the first check:
+
+```
+jq -c '.checks[0]' report.json | shasum -a 256
+```
+
+The output must equal `checks[0].detailsSha256` in a results file whose signature you have checked.
 
 ## The checks
 

@@ -97,7 +97,7 @@ export function main(argv: string[], env: Record<string, string | undefined>): n
       },
     },
     outcomes,
-    randomBytes(32).toString('hex'),
+    () => randomBytes(32).toString('hex'),
   );
 
   mkdirSync(out, { recursive: true });

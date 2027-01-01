@@ -21,7 +21,38 @@ export function severityOf(score: string): Severity {
 interface OsvPackage {
   package: { name: string; version: string; ecosystem?: string };
   groups?: { ids: string[]; max_severity?: string }[];
+  /** The advisories themselves. Text from the advisory database, so every part is checked before use. */
   vulnerabilities?: { id: string }[];
+}
+
+const isMapping = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/**
+ * What the advisories behind one finding say: a title, and every version of this
+ * package they name as fixed. Which of those versions suits the vendor is for the
+ * vendor to judge. Anything in an unexpected shape is left out.
+ */
+function advisoryText(pkg: OsvPackage, ids: string[]): { summary: string; fixedIn: string[] } {
+  let summary = '';
+  const fixedIn: string[] = [];
+  for (const advisory of listOf(pkg.vulnerabilities)) {
+    if (!isMapping(advisory) || typeof advisory.id !== 'string' || !ids.includes(advisory.id)) continue;
+    if (summary === '' && typeof advisory.summary === 'string') summary = advisory.summary;
+    for (const affected of listOf(advisory.affected)) {
+      // One advisory can cover several packages, each with fixes of its own.
+      if (!isMapping(affected) || !isMapping(affected.package) || affected.package.name !== pkg.package.name) continue;
+      if (pkg.package.ecosystem !== undefined && affected.package.ecosystem !== pkg.package.ecosystem) continue;
+      for (const range of listOf(affected.ranges)) {
+        // A GIT range names commits, not versions.
+        if (!isMapping(range) || range.type === 'GIT') continue;
+        for (const event of listOf(range.events)) {
+          if (isMapping(event) && typeof event.fixed === 'string' && !fixedIn.includes(event.fixed)) fixedIn.push(event.fixed);
+        }
+      }
+    }
+  }
+  return { summary, fixedIn };
 }
 
 interface OsvOutput {
@@ -39,6 +70,8 @@ interface Detail {
   files: string[];
   accepted: boolean;
   developmentOnly: boolean;
+  summary: string;
+  fixedIn: string[];
 }
 
 function parse(json: string | null): OsvOutput | null {
@@ -140,6 +173,7 @@ export function checkVulnerabilities(
           accepted: reported !== null && !group.ids.some((id) => stillReported?.has(id)),
           // Settled below, once every file that lists the package is known.
           developmentOnly: pkg.package.ecosystem === 'npm' && (input.developmentOnly?.has(`${pkg.package.name}@${pkg.package.version}`) ?? false),
+          ...advisoryText(pkg, group.ids),
         });
       }
     }
