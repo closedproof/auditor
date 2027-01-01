@@ -9,6 +9,22 @@ const SHIPPED_GROUPS = ['dependencies', 'optionalDependencies'] as const;
 const IMPORTER_KEYS = ['dependencies', 'devDependencies', 'optionalDependencies', 'dependenciesMeta', 'publishDirectory'];
 // Every key pnpm writes for a package in the "snapshots" section.
 const SNAPSHOT_KEYS = ['dependencies', 'optionalDependencies', 'transitivePeerDependencies', 'optional'];
+// Every key pnpm writes for a package in the "packages" section. pnpm reads the two
+// sections as one entry, so dependencies written here would be installed too.
+const PACKAGE_KEYS = [
+  'resolution',
+  'name',
+  'version',
+  'engines',
+  'cpu',
+  'os',
+  'libc',
+  'hasBin',
+  'deprecated',
+  'peerDependencies',
+  'peerDependenciesMeta',
+  'bundledDependencies',
+];
 
 /** pnpm never writes a YAML merge key. Another reader could take one to mean more than this one does. */
 function hasMergeKey(value: unknown): boolean {
@@ -117,8 +133,8 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
       const at = key.indexOf('@', 1);
       if (at === -1) throw new Unreadable();
       const [name, inKey] = [key.slice(0, at), key.slice(at + 1)];
-      const details = Object.hasOwn(packages, key) ? packages[key] : undefined;
-      const recorded = isMapping(details) ? details : {};
+      const recorded = Object.hasOwn(packages, key) ? packages[key] : {};
+      if (!isMapping(recorded) || Object.keys(recorded).some((field) => !PACKAGE_KEYS.includes(field))) throw new Unreadable();
       // The entry may repeat its name and give its version. Anything that disagrees
       // with the key could make the scanner and this reader see two different packages.
       if (recorded.name !== undefined && recorded.name !== name) throw new Unreadable();
