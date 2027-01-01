@@ -63,6 +63,12 @@ Git submodules, as git itself lists them, are also listed in `notAudited` and co
 
 The result is unsure when there is no pnpm lockfile, when the lockfile version is one the auditor does not read, when `.npmrc` has a line the auditor cannot read, when `pnpm-workspace.yaml` has registry settings, or when one of those three files is a symlink or has a twin whose name differs only by case.
 
+## Private runs
+
+If the calling repository has a variable named `CLOSEDPROOF_PRIVATE` set to anything but `false`, the run is private. Every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing is published. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
+
+Private and public runs share one count of run numbers, so a vendor that ran in private first will have gaps before its first published result.
+
 ## How to check a result
 
 You need `results.json`, `results.sigstore.json` and the free [cosign](https://github.com/sigstore/cosign) tool. You do not need to trust Closed Proof, the vendor, or this page.

@@ -32,6 +32,12 @@ Each run leaves two artifacts:
 
 A failing check never fails your workflow run. The audit reports, it does not block.
 
+## Try it in private first
+
+Every run is public unless you say otherwise: it signs its results to the public Sigstore log, and that cannot be undone. The log entry does not say what was found, but it does name your repository and the commit.
+
+To run without publishing anything, add a variable named `CLOSEDPROOF_PRIVATE` with the value `true` to the repository (Settings, then Secrets and variables, then Actions, then Variables) before the first run. A private run does every check and gives you the same summary and private report, but signs nothing. Fix what it finds, delete the variable, and the next run is public.
+
 ## What it checks
 
 - No known vulnerabilities in dependencies.

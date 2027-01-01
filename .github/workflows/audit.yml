@@ -24,6 +24,12 @@ jobs:
       contents: read
       id-token: write
     env:
+      # A run is public unless the calling repository (or its organisation) has a
+      # variable named CLOSEDPROOF_PRIVATE set to anything but "false". A private
+      # run does every check but signs nothing and publishes nothing, so a vendor
+      # can get set up and fix what is found before anything is on the public log.
+      # Signing cannot be undone, so any value that is not plainly "false" means private.
+      PRIVATE_RUN: ${{ vars.CLOSEDPROOF_PRIVATE != '' && vars.CLOSEDPROOF_PRIVATE != 'false' }}
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
       OSV_SCANNER_VERSION: 2.8.1
@@ -168,11 +174,20 @@ jobs:
           set -euo pipefail
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             node "$GITHUB_WORKSPACE/auditor/src/cli.ts" --subject "$GITHUB_WORKSPACE/subject" --raw raw --out out
+          if [ "$PRIVATE_RUN" = "true" ]; then
+            {
+              echo "> **Private run.** Nothing was signed and nothing was published. These results prove nothing to anyone else."
+              echo "> To publish, remove the \`CLOSEDPROOF_PRIVATE\` variable from this repository's settings and run again."
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: env.PRIVATE_RUN != 'true'
 
       - name: Sign the results to the public log
+        if: env.PRIVATE_RUN != 'true'
         working-directory: ${{ runner.temp }}/out
         run: cosign sign-blob --yes --bundle results.sigstore.json results.json
 
@@ -191,6 +206,7 @@ jobs:
           if-no-files-found: error
 
       - name: Say how to check it
+        if: env.PRIVATE_RUN != 'true'
         working-directory: ${{ runner.temp }}/out
         env:
           WORKFLOW_REF: ${{ steps.locate.outputs.workflow_ref }}
