@@ -3,8 +3,10 @@ import { expect, test } from 'vitest';
 import { checkVulnerabilities, severityOf } from '../src/checks/vulnerabilities.ts';
 
 const fake = readFileSync(new URL('./fixtures/osv-fake-product.json', import.meta.url), 'utf8');
-const run = (json: string | null, exitCode: number | null) =>
-  checkVulnerabilities({ json, exitCode, version: '2.8.1' });
+// The scanner runs twice: with the auditor's settings (json) and with the vendor's
+// own (vendorJson). By default the vendor's settings hide nothing.
+const run = (json: string | null, exitCode: number | null, vendorJson: string | null = json) =>
+  checkVulnerabilities({ json, exitCode, version: '2.8.1', vendorJson, root: '/subject' });
 
 test('counts findings by severity and fails', () => {
   const o = run(fake, 1);
@@ -14,7 +16,7 @@ test('counts findings by severity and fails', () => {
     result: 'fail',
     title: 'No known vulnerabilities in dependencies',
     summary: '1 critical, 2 high, 2 moderate',
-    counts: { critical: 1, high: 2, moderate: 2, low: 0, unknown: 0 },
+    counts: { critical: 1, high: 2, moderate: 2, low: 0, unknown: 0, accepted: 0 },
     tool: { name: 'osv-scanner', version: '2.8.1' },
   });
   expect(o.details).toHaveLength(5);
@@ -24,6 +26,8 @@ test('counts findings by severity and fails', () => {
     ids: ['GHSA-29mw-wpgm-hmr9'],
     severity: 'moderate',
     score: '5.3',
+    files: ['pnpm-lock.yaml'],
+    accepted: false,
   });
   expect(o.notAudited).toEqual([]);
 });
@@ -80,5 +84,55 @@ test('a package listing vulnerabilities without groups is still counted', () => 
     '{"results":[{"packages":[{"package":{"name":"x","version":"1.0.0"},"vulnerabilities":[{"id":"A-1"},{"id":"A-2"}]}]}]}';
   const o = run(j, 1);
   expect(o.check).toMatchObject({ result: 'fail', summary: '2 unknown severity', counts: { unknown: 2 } });
-  expect(o.details[0]).toEqual({ package: 'x', version: '1.0.0', ids: ['A-1'], severity: 'unknown', score: '' });
+  expect(o.details[0]).toEqual({ package: 'x', version: '1.0.0', ids: ['A-1'], severity: 'unknown', score: '', files: [''], accepted: false });
+});
+
+const source = (path: string, ...packages: string[]) => `{"source":{"path":"${path}"},"packages":[${packages.join(',')}]}`;
+const pkg = (name: string, ...groups: [id: string, score: string][]) =>
+  `{"package":{"name":"${name}","version":"1.0.0","ecosystem":"npm"},"groups":[${groups.map(([id, score]) => `{"ids":["${id}"],"max_severity":"${score}"}`).join(',')}]}`;
+const output = (...sources: string[]) => `{"results":[${sources.join(',')}]}`;
+
+test('a vulnerability listed by two dependency files is counted once, and both files are named', () => {
+  const both = output(
+    source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '7.5'], ['A-2', '5.0'])),
+    source('/subject/sbom.cdx.json', pkg('x', ['A-1', '7.5'])),
+    source('/subject/app/Cargo.lock', pkg('y', ['A-1', '7.5'])),
+  );
+  const o = run(both, 1);
+  expect(o.check).toMatchObject({ result: 'fail', summary: '2 high, 1 moderate', counts: { high: 2, moderate: 1 } });
+  expect(o.details).toHaveLength(3);
+  expect(o.details[0]).toMatchObject({ package: 'x', ids: ['A-1'], files: ['pnpm-lock.yaml', 'sbom.cdx.json'] });
+  expect(o.details[2]).toMatchObject({ package: 'y', files: ['app/Cargo.lock'] });
+});
+
+test("what the vendor's own settings leave out is counted as accepted, not hidden", () => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8'], ['A-2', '5.0'])));
+  const vendor = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-2', '5.0'])));
+  const o = run(all, 1, vendor);
+  expect(o.check).toMatchObject({
+    result: 'fail',
+    summary: '1 critical, 1 moderate, 1 accepted by the vendor',
+    counts: { critical: 1, moderate: 1, accepted: 1 },
+  });
+  expect(o.details.map((d) => (d as { accepted: boolean }).accepted)).toEqual([true, false]);
+});
+
+test('when the vendor accepted every finding the result is accepted, not a pass', () => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8'])));
+  expect(run(all, 1, '{"results":[]}').check).toMatchObject({
+    result: 'accepted',
+    summary: '1 critical, 1 accepted by the vendor',
+    counts: { critical: 1, accepted: 1 },
+  });
+});
+
+test.each([null, 'not json', '[]'])("a run with the vendor's settings that cannot be read accepts nothing", (vendor) => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8'])));
+  expect(run(all, 1, vendor).check).toMatchObject({ result: 'fail', summary: '1 critical', counts: { accepted: 0 } });
+});
+
+test('a finding is not accepted just because another package has the same advisory left out', () => {
+  const all = output(source('/subject/pnpm-lock.yaml', pkg('x', ['A-1', '9.8']), pkg('y', ['A-1', '9.8'])));
+  const vendor = output(source('/subject/pnpm-lock.yaml', pkg('y', ['A-1', '9.8'])));
+  expect(run(all, 1, vendor).details.map((d) => (d as { accepted: boolean }).accepted)).toEqual([true, false]);
 });

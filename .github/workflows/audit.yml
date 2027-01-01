@@ -134,15 +134,26 @@ jobs:
           # every .gitattributes in the repository and turns that off.
           echo '* diff' > subject/.git/info/attributes
 
-          # gitleaks honours an ignore file in the scanned folder whatever flags it is
-          # given, so the vendor's is moved out and counted by the auditor instead.
-          # --config stops the vendor's own rules file being used, and
-          # --ignore-gitleaks-allow stops "gitleaks:allow" comments hiding a finding.
+          # Each scanner runs twice: once with the vendor's own settings and once with
+          # the auditor's, which reports everything. What only the second run reports
+          # is what the vendor accepted. It is counted and published, never hidden.
           #
           # --log-opts names the audited commit, so the result depends on that commit's
           # history alone and not on whatever other branches exist today. --remerge-diff
           # shows what was added by hand inside a merge, which git leaves out by default.
-          if [ -f subject/.gitleaksignore ]; then mv subject/.gitleaksignore "$raw/vendor-gitleaksignore"; fi
+          #
+          # The vendor's run comes first, while their ignore file is still in place.
+          # With no --config, gitleaks uses the vendor's .gitleaks.toml if there is one.
+          scan "$RUNNER_TEMP/bin/gitleaks" git --no-banner --redact \
+            --log-opts="--full-history --remerge-diff $subject_commit" \
+            --report-format json --report-path "$raw/gitleaks-vendor.json" --exit-code 0 subject \
+            || rm -f "$raw/gitleaks-vendor.json"
+
+          # The auditor's run. gitleaks honours an ignore file in the scanned folder
+          # whatever flags it is given, so the vendor's is removed first. --config stops
+          # the vendor's own rules file being used, and --ignore-gitleaks-allow stops
+          # "gitleaks:allow" comments hiding a finding.
+          rm -f subject/.gitleaksignore
           echo "$GITLEAKS_VERSION" > "$raw/gitleaks.version"
           scan "$RUNNER_TEMP/bin/gitleaks" git --no-banner --redact --ignore-gitleaks-allow \
             --config auditor/config/gitleaks.toml \
@@ -155,9 +166,17 @@ jobs:
           # is left if git fails.
           git -C subject rev-list --min-parents=3 --max-count=1 "$subject_commit" > "$raw/unread-merges.txt" || rm -f "$raw/unread-merges.txt"
 
-          # --config stops the vendor's own settings file being used, and --no-ignore
-          # stops a .gitignore entry hiding a committed lockfile. --no-call-analysis
-          # matters most: without it the scanner hands any Go code to the Go compiler.
+          # --no-ignore stops a .gitignore entry hiding a committed lockfile.
+          # --no-call-analysis matters most: without it the scanner hands any Go code
+          # to the Go compiler. Both runs use them.
+          #
+          # The vendor's run: with no --config, osv-scanner uses the vendor's own
+          # osv-scanner.toml files. It exits 1 when it finds something, which is fine.
+          scan "$RUNNER_TEMP/bin/osv-scanner" scan source --recursive --no-ignore --no-call-analysis=all \
+            --format json --output-file "$raw/osv-vendor.json" subject
+          if [ $? -gt 1 ]; then rm -f "$raw/osv-vendor.json"; fi
+
+          # The auditor's run: --config stops the vendor's own settings files being used.
           echo "$OSV_SCANNER_VERSION" > "$raw/osv.version"
           scan "$RUNNER_TEMP/bin/osv-scanner" scan source --recursive --no-ignore --no-call-analysis=all \
             --config auditor/config/osv-scanner.toml \

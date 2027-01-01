@@ -29,23 +29,35 @@ A result is one of five words.
 
 - `pass`: the check ran and found nothing.
 - `fail`: the check ran and found something.
-- `accepted`: the check found something, and the vendor has openly accepted every finding. The numbers are in `counts`. This is not a pass. Only the secrets check can give it.
+- `accepted`: the check found something, and the vendor has openly accepted every finding. The numbers are in `counts`. This is not a pass. The vulnerabilities check and the secrets check can give it.
 - `unsure`: the check could not tell. This is never counted as a pass.
 - `error`: the check did not finish. This is never counted as a pass.
 
 ## The checks
 
+### What the vendor accepted
+
+A vendor may have good reasons to accept a finding: a test key, or a vulnerability in a part of a dependency they do not use. Most vendors already record those decisions in the scanner's own settings files. The auditor honours them, but never silently.
+
+Each scanner runs twice: once with the auditor's settings, which reports everything, and once with the vendor's own settings. What only the first run reports is what the vendor accepted. It is counted in `counts.accepted` and published. When every finding has been accepted the result is `accepted`, not `pass`. So a vendor whose settings switch everything off gets "12 found, 12 accepted by the vendor", never a pass.
+
+If the run with the vendor's settings does not finish, nothing is accepted.
+
 ### `code/dependency-vulnerabilities`
 
-Runs osv-scanner over every dependency file in the repository and counts known vulnerabilities by severity: critical (CVSS 9 and up), high (7 and up), moderate (4 and up), low, and unknown when no score is given. Any finding is a fail. If the scanner finds no dependency files it can read, the result is unsure.
+Runs osv-scanner over every dependency file in the repository and counts known vulnerabilities by severity: critical (CVSS 9 and up), high (7 and up), moderate (4 and up), low, and unknown when no score is given. A vulnerability is counted once for each package and version it affects, however many dependency files list that package. If the scanner finds no dependency files it can read, the result is unsure.
 
-The vendor's own osv-scanner settings file is not used, and a `.gitignore` entry does not hide a committed file. The scanner's call analysis is turned off, because it would hand the vendor's code to a compiler.
+A vendor accepts a vulnerability in their own `osv-scanner.toml` files. The severity counts are of everything found, and `counts.accepted` says how many of those the vendor accepted. Any finding that was not accepted is a fail.
+
+In both runs a `.gitignore` entry does not hide a committed file, and the scanner's call analysis is turned off, because it would hand the vendor's code to a compiler.
 
 ### `code/committed-secrets`
 
-Runs gitleaks with its standard rules over the full history of the audited commit, including changes made by hand inside a merge. Other branches are not read, so the result depends on the audited commit alone. The vendor's own gitleaks settings file, inline allow comments and git attributes are not honoured.
+Runs gitleaks with its standard rules over the full history of the audited commit, including changes made by hand inside a merge. Other branches are not read, so the result depends on the audited commit alone.
 
-A vendor can accept a finding by listing its fingerprint in a `.gitleaksignore` file. The auditor does not let the scanner apply that file. It counts the accepted findings itself and publishes the number, so a vendor can accept a finding but never silently. `counts.found` is everything the scanner found and `counts.accepted` is how many the vendor accepted. When every finding has been accepted the result is `accepted`, not `pass`.
+A vendor accepts a finding in their own `.gitleaks.toml` settings file, in a `.gitleaksignore` file, or with a `gitleaks:allow` comment on the line. `counts.found` is everything the scanner found and `counts.accepted` is how many of those the vendor accepted. Any finding that was not accepted is a fail.
+
+Git attributes that keep a file's contents out of the history are not honoured in either run, so they cannot hide a finding or accept one.
 
 Git can show what was added by hand inside a merge of two branches, but not inside a merge of three or more. If the history has one of those and nothing else was found, the result is unsure.
 
@@ -127,7 +139,7 @@ Being on `main` is the least to ask. Also check two more things:
 - A registry that is set only in the vendor's build environment, and not in the repository, cannot be seen.
 - Vulnerability counts include dependencies used only in development.
 - The names and versions of dependencies are sent to osv.dev to look up vulnerabilities. No source code is sent anywhere.
-- The vendor's accepted secret findings are counted but not listed.
+- What the vendor accepted is counted but not listed, and the count does not say how severe the accepted vulnerabilities are.
 - The scanners are pinned and checked before use, but they are not sandboxed. A flaw in a scanner that let a vendor's files run code inside the audit could forge a result. Nothing of the vendor's is ever installed, built or run on purpose.
 - Lockfiles other than the `pnpm-lock.yaml` at the top of the repository are not read by the outside code check.
 - The vulnerability scanner skips dependency files it does not recognise or cannot read, and a `package.json` with no committed lockfile is not scanned. The result does not yet say how many files were read.

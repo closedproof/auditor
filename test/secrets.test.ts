@@ -19,14 +19,11 @@ const b = {
   Secret: 'REDACTED',
   Fingerprint: '1111111111111111111111111111111111111111:src/api.ts:generic-api-key:7',
 };
-const run = (findings: unknown, ignoreFile: string | null = null, exitCode: number | null = 0, unreadMerges: string | null = '') =>
-  checkSecrets({
-    json: typeof findings === 'string' ? findings : JSON.stringify(findings),
-    exitCode,
-    version: '8.30.1',
-    ignoreFile,
-    unreadMerges,
-  });
+const asJson = (value: unknown) => (value === null || typeof value === 'string' ? value : JSON.stringify(value));
+// The scanner runs twice: with the auditor's settings (findings) and with the
+// vendor's own (vendorFindings). By default the vendor's settings hide nothing.
+const run = (findings: unknown, vendorFindings: unknown = findings, exitCode: number | null = 0, unreadMerges: string | null = '') =>
+  checkSecrets({ json: asJson(findings), exitCode, version: '8.30.1', vendorJson: asJson(vendorFindings), unreadMerges });
 
 test('one finding fails', () => {
   const o = run([a]);
@@ -51,21 +48,30 @@ test('one finding fails', () => {
   ]);
 });
 
-test('findings the vendor accepted get their own result, not a pass, and the count is kept', () => {
-  expect(run([a], a.Fingerprint + '\n').check).toMatchObject({
+test("what the vendor's own settings leave out is counted as accepted, not hidden", () => {
+  const o = run([a, b], [a]);
+  expect(o.check).toMatchObject({
+    result: 'fail',
+    summary: '2 found, 1 accepted by the vendor',
+    counts: { found: 2, accepted: 1 },
+  });
+  expect(o.details.map((d) => (d as { accepted: boolean }).accepted)).toEqual([false, true]);
+});
+
+test('when the vendor accepted every finding the result is accepted, not a pass', () => {
+  expect(run([a], []).check).toMatchObject({
     result: 'accepted',
     summary: '1 found, 1 accepted by the vendor',
     counts: { found: 1, accepted: 1 },
   });
 });
 
-test('a real ignore file: comments, blanks, CRLF, entry without a commit', () => {
-  const ignore = '# reviewed 2026-11-02\r\n\r\nsrc/api.ts:generic-api-key:7\r\n';
-  expect(run([a, b], ignore).check).toMatchObject({
-    result: 'fail',
-    summary: '2 found, 1 accepted by the vendor',
-    counts: { found: 2, accepted: 1 },
-  });
+test.each([null, 'not json', '{}'])("a run with the vendor's settings that cannot be read accepts nothing", (vendor) => {
+  expect(run([a], vendor).check).toMatchObject({ result: 'fail', summary: '1 found', counts: { found: 1, accepted: 0 } });
+});
+
+test("findings only the vendor's settings report change nothing", () => {
+  expect(run([a], [a, b]).check).toMatchObject({ result: 'fail', summary: '1 found' });
 });
 
 test('nothing found passes', () => {
@@ -78,7 +84,7 @@ test.each([
   [null, 0],
   ['[]', null],
 ])('a scanner that did not finish is an error', (json, code) => {
-  expect(checkSecrets({ json, exitCode: code, version: '8.30.1', ignoreFile: null, unreadMerges: '' }).check).toMatchObject({
+  expect(checkSecrets({ json, exitCode: code, version: '8.30.1', vendorJson: '[]', unreadMerges: '' }).check).toMatchObject({
     result: 'error',
     summary: 'The scanner did not finish',
   });
@@ -92,16 +98,16 @@ test('details never carry the match or the secret', () => {
 const octopus = '2222222222222222222222222222222222222222\n';
 
 test('a merge the scanner cannot read makes a clean result unsure', () => {
-  expect(run([], null, 0, octopus).check).toMatchObject({
+  expect(run([], [], 0, octopus).check).toMatchObject({
     result: 'unsure',
     summary: 'The history has a merge of three or more branches, which the scanner cannot read',
   });
 });
 
 test('a merge the scanner cannot read does not hide what was found', () => {
-  expect(run([b], null, 0, octopus).check).toMatchObject({ result: 'fail', summary: '1 found' });
+  expect(run([b], [b], 0, octopus).check).toMatchObject({ result: 'fail', summary: '1 found' });
 });
 
 test('a history that could not be listed is an error', () => {
-  expect(run([], null, 0, null).check).toMatchObject({ result: 'error', summary: 'The scanner did not finish' });
+  expect(run([], [], 0, null).check).toMatchObject({ result: 'error', summary: 'The scanner did not finish' });
 });
