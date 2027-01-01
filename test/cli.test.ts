@@ -40,9 +40,11 @@ beforeEach(() => {
 /** What the workflow leaves behind after scanning the fake product. */
 function fakeProduct() {
   copyFileSync(join(fixtures, 'osv-fake-product.json'), join(raw, 'osv.json'));
+  copyFileSync(join(fixtures, 'osv-fake-product.json'), join(raw, 'osv-vendor.json'));
   writeFileSync(join(raw, 'osv.exit'), '1\n');
   writeFileSync(join(raw, 'osv.version'), '2.8.1\n');
   copyFileSync(join(fixtures, 'gitleaks-fake-product.json'), join(raw, 'gitleaks.json'));
+  copyFileSync(join(fixtures, 'gitleaks-fake-product.json'), join(raw, 'gitleaks-vendor.json'));
   writeFileSync(join(raw, 'gitleaks.exit'), '0\n');
   writeFileSync(join(raw, 'gitleaks.version'), '8.30.1\n');
   copyFileSync(join(fixtures, 'pnpm-lock-outside.yaml'), join(subject, 'pnpm-lock.yaml'));
@@ -68,13 +70,12 @@ test('writes the three files for the fake product', () => {
   expect(readFileSync(join(out, 'summary.md'), 'utf8')).toContain('1 found');
 });
 
-test('the vendor ignore file is read from the raw folder', () => {
+test("the runs with the vendor's own settings are read from the raw folder", () => {
   fakeProduct();
-  writeFileSync(
-    join(raw, 'vendor-gitleaksignore'),
-    '816f0af0a053955a04089f710c21dbfae0579459:config/deploy.pem:private-key:1\n',
-  );
+  writeFileSync(join(raw, 'gitleaks-vendor.json'), '[]');
+  writeFileSync(join(raw, 'osv-vendor.json'), '{"results":[]}');
   expect(main(args(), env)).toBe(0);
+  expect(results().checks[0]).toMatchObject({ result: 'accepted', counts: { accepted: 5 } });
   expect(results().checks[1]).toMatchObject({ result: 'accepted', summary: '1 found, 1 accepted by the vendor' });
 });
 

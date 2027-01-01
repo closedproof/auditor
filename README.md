@@ -44,6 +44,8 @@ When you are ready to publish, add a variable named `CLOSEDPROOF_PUBLISH` with t
 - No secrets committed to the repository.
 - Dependencies come only from the audited commit or a public registry.
 
+Findings you have already accepted in your own scanner settings (`osv-scanner.toml`, `.gitleaks.toml`, `.gitleaksignore`, `gitleaks:allow` comments) are honoured, but in the open: the results say how many findings there were and how many of them you accepted. Accepting everything never reads as a pass.
+
 What each check reads, what the results file holds and how to verify a signature are in [docs/results-format.md](docs/results-format.md).
 
 ## The auditor audits itself

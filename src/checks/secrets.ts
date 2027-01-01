@@ -24,21 +24,28 @@ function outcome(result: CheckResult, summary: string, version: string, found: n
   };
 }
 
-/** Lines of the vendor's ignore file, without comments, blanks or line endings. */
-function acceptedFingerprints(ignoreFile: string | null): Set<string> {
-  const lines = (ignoreFile ?? '').split(/\r?\n/).map((l) => l.trim());
-  return new Set(lines.filter((l) => l !== '' && !l.startsWith('#')));
+/** Fingerprints the scanner still reported when it ran with the vendor's own settings. Null if that run cannot be read. */
+function reportedWithVendorSettings(vendorJson: string | null): Set<string> | null {
+  try {
+    const findings: Finding[] = JSON.parse(vendorJson ?? '');
+    return Array.isArray(findings) ? new Set(findings.map((f) => f.Fingerprint)) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * The vendor may accept a finding, but never silently: gitleaks is run without the
- * vendor's ignore file, and the findings that file covers are counted here so the
- * number can be published.
+ * The scanner runs twice. `json` is the run with the auditor's settings, which
+ * reports everything. `vendorJson` is the run with the vendor's own settings:
+ * their rules file, their ignore file and their "gitleaks:allow" comments.
+ * What only the first run reports is what the vendor accepted: it is counted
+ * and published, never hidden. If the vendor's run cannot be read, nothing is
+ * accepted.
  *
  * `unreadMerges` is what `git rev-list --min-parents=3` printed for the audited
  * commit: empty when every merge could be read, null when git could not say.
  */
-export function checkSecrets(input: ScannerInput & { ignoreFile: string | null; unreadMerges: string | null }): CheckOutcome {
+export function checkSecrets(input: ScannerInput & { vendorJson: string | null; unreadMerges: string | null }): CheckOutcome {
   const didNotFinish = () => outcome('error', 'The scanner did not finish', input.version, 0, 0, []);
   // gitleaks runs with --exit-code 0, so any other code means it broke.
   if (input.exitCode !== 0 || input.json === null || input.unreadMerges === null) return didNotFinish();
@@ -51,19 +58,15 @@ export function checkSecrets(input: ScannerInput & { ignoreFile: string | null; 
   }
   if (!Array.isArray(findings)) return didNotFinish();
 
-  const ignore = acceptedFingerprints(input.ignoreFile);
-  const details = findings.map((f) => {
-    // An ignore entry may leave the commit off: "file:rule:line".
-    const withoutCommit = f.Fingerprint.startsWith(`${f.Commit}:`) ? f.Fingerprint.slice(f.Commit.length + 1) : f.Fingerprint;
-    return {
-      rule: f.RuleID,
-      file: f.File,
-      line: f.StartLine,
-      commit: f.Commit,
-      fingerprint: f.Fingerprint,
-      accepted: ignore.has(f.Fingerprint) || ignore.has(withoutCommit),
-    };
-  });
+  const reported = reportedWithVendorSettings(input.vendorJson);
+  const details = findings.map((f) => ({
+    rule: f.RuleID,
+    file: f.File,
+    line: f.StartLine,
+    commit: f.Commit,
+    fingerprint: f.Fingerprint,
+    accepted: reported !== null && !reported.has(f.Fingerprint),
+  }));
 
   const found = details.length;
   const accepted = details.filter((d) => d.accepted).length;

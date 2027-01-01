@@ -23,8 +23,20 @@ const meta: RunMeta = {
   },
 };
 const outcomes = [
-  checkVulnerabilities({ json: fixture('osv-fake-product.json'), exitCode: 1, version: '2.8.1' }),
-  checkSecrets({ json: fixture('gitleaks-fake-product.json'), exitCode: 0, version: '8.30.1', ignoreFile: null, unreadMerges: '' }),
+  checkVulnerabilities({
+    json: fixture('osv-fake-product.json'),
+    exitCode: 1,
+    version: '2.8.1',
+    vendorJson: fixture('osv-fake-product.json'),
+    root: '/subject',
+  }),
+  checkSecrets({
+    json: fixture('gitleaks-fake-product.json'),
+    exitCode: 0,
+    version: '8.30.1',
+    vendorJson: fixture('gitleaks-fake-product.json'),
+    unreadMerges: '',
+  }),
   checkOutsideCode({
     pnpmLock: fixture('pnpm-lock-outside.yaml'),
     treeEntries: `100644 blob ${'0'.repeat(40)}\tpackage.json\0`,
@@ -87,7 +99,7 @@ test('an accepted result is shown as its own word in the summary', () => {
     json: fixture('gitleaks-fake-product.json'),
     exitCode: 0,
     version: '8.30.1',
-    ignoreFile: '816f0af0a053955a04089f710c21dbfae0579459:config/deploy.pem:private-key:1\n',
+    vendorJson: '[]',
     unreadMerges: '',
   });
   const md = renderSummary(buildResults(meta, [accepted], 'n'.repeat(64)).results);
