@@ -233,7 +233,6 @@ function workspaceSetsRegistry(pnpmWorkspace: string): boolean {
 function describe(details: Detail[]): string {
   const counts: [number, string, string][] = [
     [details.filter((d) => d.kind === 'git' || d.kind === 'tarball' || d.kind === 'path').length, 'package', 'packages'],
-    [details.filter((d) => d.kind === 'submodule').length, 'submodule', 'submodules'],
     [details.filter((d) => d.kind === 'registry').length, 'registry', 'registries'],
   ];
   const parts = counts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
@@ -272,24 +271,34 @@ export function checkOutsideCode(input: {
   }
   const npmrc = readNpmrc(unlessLinked('.npmrc', input.npmrc) ?? '');
 
-  const details = [...lock.outside, ...tree.modules, ...npmrc.registries];
-  if (details.length > 0) return outcome('fail', describe(details), details);
+  // A submodule is always listed as not audited. It does not fail the check by
+  // itself, because many hold documents or test data, but the auditor cannot yet
+  // tell, so it never lets the check pass either.
+  const failing = [...lock.outside, ...npmrc.registries];
+  const modules = tree.modules.length;
+  const noted = (summary: string) =>
+    modules === 0 ? summary : `${summary}. ${modules} ${modules === 1 ? 'submodule' : 'submodules'} not audited`;
+  if (failing.length > 0) {
+    return outcome('fail', noted(describe(failing)), [...lock.outside, ...tree.modules, ...npmrc.registries]);
+  }
 
   // Nothing was found, but only say "pass" when everything could be read.
   const linked = SETTINGS_FILES.find(isLinked);
-  if (linked) return outcome('unsure', `${linked} is a symlink, which is not followed`, []);
+  if (linked) return outcome('unsure', `${linked} is a symlink, which is not followed`, tree.modules);
   const lookalike = tree.lookalikes[0];
   if (lookalike !== undefined) {
     const name = SETTINGS_FILES.find((n) => samePathKey(n) === samePathKey(lookalike));
-    return outcome('unsure', `${lookalike} could be read as ${name} on some machines, and was not read`, []);
+    return outcome('unsure', `${lookalike} could be read as ${name} on some machines, and was not read`, tree.modules);
   }
   if (pnpmLock === null) {
-    return outcome('unsure', 'No pnpm lockfile found. Other package managers are not supported yet', []);
+    return outcome('unsure', 'No pnpm lockfile found. Other package managers are not supported yet', tree.modules);
   }
-  if (!lock.supported) return outcome('unsure', 'This pnpm lockfile version is not supported yet', []);
-  if (!npmrc.understood) return outcome('unsure', 'A line in .npmrc could not be read', []);
+  if (!lock.supported) return outcome('unsure', 'This pnpm lockfile version is not supported yet', tree.modules);
+  if (!npmrc.understood) return outcome('unsure', 'A line in .npmrc could not be read', tree.modules);
   if (pnpmWorkspace !== null && workspaceSetsRegistry(pnpmWorkspace)) {
-    return outcome('unsure', 'Registry settings in pnpm-workspace.yaml are not read yet', []);
+    return outcome('unsure', 'Registry settings in pnpm-workspace.yaml are not read yet', tree.modules);
   }
+  // Nothing else was found, but what is in a submodule was not read.
+  if (modules > 0) return outcome('unsure', noted('None'), tree.modules);
   return outcome('pass', 'None', []);
 }

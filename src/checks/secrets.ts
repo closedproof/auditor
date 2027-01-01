@@ -75,5 +75,7 @@ export function checkSecrets(input: ScannerInput & { ignoreFile: string | null; 
     const unread = 'The history has a merge of three or more branches, which the scanner cannot read';
     return outcome('unsure', unread, input.version, found, accepted, details);
   }
-  return outcome('pass', found === 0 ? 'None found' : summary, input.version, found, accepted, details);
+  if (found === 0) return outcome('pass', 'None found', input.version, 0, 0, details);
+  // Every finding was accepted by the vendor. That is not the same as finding nothing.
+  return outcome('accepted', summary, input.version, found, accepted, details);
 }

@@ -75,7 +75,7 @@ test('the vendor ignore file is read from the raw folder', () => {
     '816f0af0a053955a04089f710c21dbfae0579459:config/deploy.pem:private-key:1\n',
   );
   expect(main(args(), env)).toBe(0);
-  expect(results().checks[1]).toMatchObject({ result: 'pass', summary: '1 found, 1 accepted by the vendor' });
+  expect(results().checks[1]).toMatchObject({ result: 'accepted', summary: '1 found, 1 accepted by the vendor' });
 });
 
 test('scanners that wrote nothing give errors, not passes, and results are still written', () => {
@@ -88,7 +88,7 @@ test('the three checks read their own files', () => {
   writeFileSync(join(subject, '.npmrc'), '@acme:registry=https://npm.acme.example/\n');
   expect(main(args(), env)).toBe(0);
   const r = results();
-  expect(r.checks[2].summary).toBe('2 packages, 1 submodule and 1 registry come from outside');
+  expect(r.checks[2].summary).toBe('2 packages and 1 registry come from outside. 1 submodule not audited');
   expect(r.notAudited.map((n: { name: string }) => n.name)).toEqual(['is-number', 'left-pad', 'vendor/sync-engine', '@acme']);
 });
 
