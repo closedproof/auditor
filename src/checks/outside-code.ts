@@ -19,7 +19,8 @@ const SETTINGS_FILES = ['pnpm-lock.yaml', '.npmrc', 'pnpm-workspace.yaml'];
  * Two paths that a Mac or Windows machine would treat as the same folder compare
  * equal here, so a symlink cannot be missed by spelling its name another way.
  */
-const samePathKey = (path: string) => path.normalize('NFC').toLowerCase();
+// Upper-casing first folds letters such as the long s and the sharp s.
+const samePathKey = (path: string) => path.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
 
 /** Thrown for a file whose shape is not what pnpm or git writes. */
 class Unreadable extends Error {}
@@ -146,17 +147,23 @@ function readLockfile(pnpmLock: string, symlinks: Set<string>): { outside: Detai
  * symlink, not a file the vendor writes. The -z form ends each entry with a NUL
  * and never puts a path in quotes, so every name arrives exactly as committed.
  */
-function readTreeEntries(treeEntries: string): { modules: Detail[]; symlinks: Set<string> } {
+function readTreeEntries(treeEntries: string): { modules: Detail[]; symlinks: Set<string>; lookalikes: string[] } {
   const modules: Detail[] = [];
   const symlinks = new Set<string>();
+  // A file such as ".NPMRC" is a settings file on a Mac or Windows machine, but
+  // is not the file the auditor reads.
+  const lookalikes: string[] = [];
+  const settingsKeys = new Map(SETTINGS_FILES.map((name) => [samePathKey(name), name]));
   if (treeEntries !== '' && !treeEntries.endsWith('\0')) throw new Unreadable();
   for (const record of treeEntries.split('\0').slice(0, -1)) {
     const m = record.match(/^(\d{6}) (blob|commit) ([0-9a-f]{40,64})\t([\s\S]+)$/);
     if (!m) throw new Unreadable();
     if (m[1] === '120000') symlinks.add(samePathKey(m[4]!));
     else if (m[1] === '160000') modules.push({ kind: 'submodule', name: m[4]!, source: m[3]! });
+    const settingsName = settingsKeys.get(samePathKey(m[4]!));
+    if (settingsName !== undefined && settingsName !== m[4]) lookalikes.push(m[4]!);
   }
-  return { modules, symlinks };
+  return { modules, symlinks, lookalikes };
 }
 
 const unquote = (text: string) => text.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
@@ -228,30 +235,40 @@ export function checkOutsideCode(input: {
     return outcome('error', 'The list of submodules could not be read', []);
   }
   // The auditor reads these files as they sit in the checkout. A symlink could
-  // show it one file and show the vendor's own machine another.
-  const linked = SETTINGS_FILES.find((name) => tree.symlinks.has(samePathKey(name)));
-  if (linked) return outcome('unsure', `${linked} is a symlink, which is not followed`, []);
+  // show it one file and show the vendor's own machine another, so a symlinked
+  // file is not read at all. Everything else is still checked.
+  const isLinked = (name: string) => tree.symlinks.has(samePathKey(name));
+  const unlessLinked = (name: string, text: string | null) => (isLinked(name) ? null : text);
+  const pnpmLock = unlessLinked('pnpm-lock.yaml', input.pnpmLock);
+  const pnpmWorkspace = unlessLinked('pnpm-workspace.yaml', input.pnpmWorkspace);
 
   let lock = { outside: [] as Detail[], supported: true };
-  if (input.pnpmLock !== null) {
+  if (pnpmLock !== null) {
     try {
-      lock = readLockfile(input.pnpmLock, tree.symlinks);
+      lock = readLockfile(pnpmLock, tree.symlinks);
     } catch {
       return outcome('error', 'The lockfile could not be read', []);
     }
   }
-  const npmrc = readNpmrc(input.npmrc ?? '');
+  const npmrc = readNpmrc(unlessLinked('.npmrc', input.npmrc) ?? '');
 
   const details = [...lock.outside, ...tree.modules, ...npmrc.registries];
   if (details.length > 0) return outcome('fail', describe(details), details);
 
   // Nothing was found, but only say "pass" when everything could be read.
-  if (input.pnpmLock === null) {
+  const linked = SETTINGS_FILES.find(isLinked);
+  if (linked) return outcome('unsure', `${linked} is a symlink, which is not followed`, []);
+  const lookalike = tree.lookalikes[0];
+  if (lookalike !== undefined) {
+    const name = SETTINGS_FILES.find((n) => samePathKey(n) === samePathKey(lookalike));
+    return outcome('unsure', `${lookalike} could be read as ${name} on some machines, and was not read`, []);
+  }
+  if (pnpmLock === null) {
     return outcome('unsure', 'No pnpm lockfile found. Other package managers are not supported yet', []);
   }
   if (!lock.supported) return outcome('unsure', 'This pnpm lockfile version is not supported yet', []);
   if (!npmrc.understood) return outcome('unsure', 'A line in .npmrc could not be read', []);
-  if (input.pnpmWorkspace !== null && workspaceSetsRegistry(input.pnpmWorkspace)) {
+  if (pnpmWorkspace !== null && workspaceSetsRegistry(pnpmWorkspace)) {
     return outcome('unsure', 'Registry settings in pnpm-workspace.yaml are not read yet', []);
   }
   return outcome('pass', 'None', []);

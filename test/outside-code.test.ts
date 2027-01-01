@@ -270,3 +270,36 @@ test('a dependency cannot borrow a built-in name to look as if it has an entry',
   expect(run({ pnpmLock: lock('constructor') }).check.result).toBe('error');
   expect(run({ pnpmLock: lock('toString') }).check.result).toBe('error');
 });
+
+test('a symlinked settings file does not hide what else was found', () => {
+  expect(run({ treeEntries: symlinkAt('.npmrc') + gitlink }).check).toMatchObject({
+    result: 'fail',
+    summary: '1 submodule comes from outside',
+  });
+  const o = run({ treeEntries: symlinkAt('pnpm-lock.yaml'), npmrc: 'registry=https://npm.acme.example/\n' });
+  expect(o.check).toMatchObject({ result: 'fail', summary: '1 registry comes from outside' });
+});
+
+test('a symlinked settings file is not read', () => {
+  const o = run({ treeEntries: symlinkAt('.npmrc'), npmrc: 'registry=https://npm.acme.example/\n' });
+  expect(o.check).toMatchObject({ result: 'unsure', summary: '.npmrc is a symlink, which is not followed' });
+  expect(o.notAudited).toEqual([]);
+});
+
+test('a settings file named in another case is not read, so the check is unsure', () => {
+  const file = (path: string) => `100644 blob ${HASH}\t${path}\0`;
+  expect(run({ treeEntries: file('.NPMRC') }).check).toMatchObject({
+    result: 'unsure',
+    summary: '.NPMRC could be read as .npmrc on some machines, and was not read',
+  });
+  expect(run({ treeEntries: file('Pnpm-Lock.yaml') }).check.result).toBe('unsure');
+  expect(run({ treeEntries: file('.npmrc') + file('docs/.NPMRC') }).check.result).toBe('pass');
+});
+
+test('a symlink is seen when its name differs only in letters that fold together', () => {
+  const fails = (target: string, symlink: string) =>
+    expect(run({ pnpmLock: linkTo(target), treeEntries: symlinkAt(symlink) }).check.result).toBe('fail');
+  fails('packages/stra\u00dfe', 'packages/STRASSE');
+  fails('packages/shared', 'packages/\u017fhared');
+  fails('packages/\u03bb\u03cc\u03b3\u03bf\u03c3', 'packages/\u03bb\u03cc\u03b3\u03bf\u03c2');
+});

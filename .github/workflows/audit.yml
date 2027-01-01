@@ -105,7 +105,9 @@ jobs:
       # below, and each was tested against the pinned scanner versions.
       - name: Run the scanners
         run: |
-          set -uo pipefail
+          # GitHub starts this script so that it stops at the first command that
+          # fails. osv-scanner exits 1 when it finds something, which must not stop it.
+          set +e -uo pipefail
           raw="$RUNNER_TEMP/raw"; mkdir -p "$raw"
           echo "SUBJECT_COMMIT=$(git -C subject rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "SUBJECT_TREE=$(git -C subject rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
