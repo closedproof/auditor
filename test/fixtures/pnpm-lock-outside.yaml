@@ -1,0 +1,17 @@
+lockfileVersion: '9.0'
+
+packages:
+
+  is-number@https://github.com/jonschlinkert/is-number/archive/refs/tags/7.0.0.tar.gz:
+    resolution: {integrity: sha512-XZXwf1j1jIlb8at2aPrlGF9A3AL8n29+r84H/E8KP6zjbMkQSDHUlAbAjxr/n9KWO/JPdZ8hd6zcQAs30yzXuw==, tarball: https://github.com/jonschlinkert/is-number/archive/refs/tags/7.0.0.tar.gz}
+    version: 7.0.0
+
+  left-pad@https://codeload.github.com/left-pad/left-pad/tar.gz/ff8e7ba8b4122829cf66125ca8445cac7f073bce:
+    resolution: {gitHosted: true, integrity: sha512-c8BndKxz1I+ypxTExFFAjWIBSITcsIBUo1h8Xy2FCIn/rRtP1uVtKx0VisrrRriAkiFy9m0jIVC9awCUTtdTHQ==, tarball: https://codeload.github.com/left-pad/left-pad/tar.gz/ff8e7ba8b4122829cf66125ca8445cac7f073bce}
+    version: 1.3.0
+
+  lodash@4.17.20:
+    resolution: {integrity: sha512-PlhdFcillOINfeV7Ni6oF1TAEayyZBoZ8bcshTHqOYJYlrqzRK5hagpagky5o4HfCzzd1TRkXPMFq6cKk9rGmA==}
+
+  '@scope/thing@1.0.0':
+    resolution: {integrity: sha512-PlhdFcillOINfeV7Ni6oF1TAEayyZBoZ8bcshTHqOYJYlrqzRK5hagpagky5o4HfCzzd1TRkXPMFq6cKk9rGmA==}
