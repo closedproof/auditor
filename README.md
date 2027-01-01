@@ -36,7 +36,7 @@ A failing check never fails your workflow run. The audit reports, it does not bl
 
 Each run signs its results to the public Sigstore log, from the first one. That gives you a history you can prove later: show anyone a past result and they can check it was really produced then.
 
-Signing does not show anyone what was found. The summary and both files stay on the run page, where only people who can read the repository can see them, until you hand them to someone. The log entry records your repository's name, the commit, which run it was and the time, and a hash of the results that cannot be guessed. It cannot be removed.
+Signing does not show anyone what was found. The summary and both files stay on the run page, where only people who can read the repository can see them, until you hand them to someone. The log entry cannot be removed. It records your repository's name and that it is private, the branch and the commit, the name of your workflow and its file, which run it was and the time, and a hash of the results that cannot be guessed.
 
 If you do not want that record, add a variable named `CLOSEDPROOF_SIGN` with the value `false` to the repository before the first run (Settings, then Secrets and variables, then Actions, then Variables). Runs then do every check but sign nothing, and prove nothing to anyone else. Delete the variable to start signing.
 

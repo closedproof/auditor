@@ -26,7 +26,8 @@ jobs:
     env:
       # Every run is signed, so a vendor's whole history can be proven later. Signing
       # does not show anyone what was found: the public log records the repository,
-      # the commit and the time, and a hash of the results that cannot be guessed.
+      # the branch, the commit, the calling workflow, the run and the time, and a
+      # hash of the results that cannot be guessed.
       #
       # A vendor who does not want that record sets a variable named CLOSEDPROOF_SIGN
       # on the calling repository (or its organisation). Signing cannot be undone, so
