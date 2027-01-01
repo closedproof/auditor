@@ -76,6 +76,25 @@ test('a dependency installed under another name is followed to the real package'
   expect(developmentOnlyPackages(lock, committed)).toEqual(new Set(['builder@2.0.0']));
 });
 
+test('a dependency installed under another name is followed the way pnpm follows it, not to a decoy', () => {
+  // pnpm reads "real@1.0.0" as the package real, whatever else is in the lockfile.
+  const lock = lockfile(
+    { '.': { dependencies: { alias: dep('real@1.0.0') }, devDependencies: { builder: dep('2.0.0') } } },
+    { 'alias@real@1.0.0': {}, 'real@1.0.0': { dependencies: { inner: '1.0.0' } }, 'inner@1.0.0': {}, 'builder@2.0.0': { dependencies: { inner: '1.0.0' } } },
+    '9.0',
+    { 'alias@real@1.0.0': undefined },
+  );
+  expect(developmentOnlyPackages(lock, committed)).toEqual(new Set(['builder@2.0.0']));
+});
+
+test('a scoped package installed under another name is followed to the real package', () => {
+  const lock = lockfile({ '.': { dependencies: { alias: dep('@scope/real@1.0.0') }, devDependencies: { builder: dep('2.0.0') } } }, {
+    '@scope/real@1.0.0': {},
+    'builder@2.0.0': {},
+  });
+  expect(developmentOnlyPackages(lock, committed)).toEqual(new Set(['builder@2.0.0']));
+});
+
 test('a reference that cannot be followed means nothing is called development-only', () => {
   const lock = lockfile({ '.': { dependencies: { app: dep('1.0.0') }, devDependencies: { builder: dep('2.0.0') } } }, {
     'app@1.0.0': { dependencies: { missing: '9.9.9' } },
@@ -120,6 +139,7 @@ test.each([
   ['an entry with an unclosed bracket', lockfile({ '.': { dependencies: { app: dep('1.0.0((x)') } } }, { 'app@1.0.0((x)': {} })],
   ['a description keyed with a list of peers', lockfile({ '.': { devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {} }, '9.0', { 'other@1.0.0(x)': {} })],
   ['a description nothing asks for, recorded under a different name', lockfile({ '.': { devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {} }, '9.0', { 'other@1.0.0': { name: 'lodash', version: '4.17.20' } })],
+  ['a description whose version holds another package name', lockfile({ '.': { devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {} }, '9.0', { 'alias@real@1.0.0': {} })],
   ['a package recorded under a different name', lockfile({ '.': { dependencies: { harmless: dep('1.0.0') } } }, { 'harmless@1.0.0': {} }, '9.0', { 'harmless@1.0.0': { name: 'lodash', version: '4.17.20' } })],
   ['a package recorded under a different version', lockfile({ '.': { dependencies: { lib: dep('1.0.0') } } }, { 'lib@1.0.0': {} }, '9.0', { 'lib@1.0.0': { version: '2.0.0' } })],
   ['a recorded version that is not a version', lockfile({ '.': { dependencies: { lib: dep('https://example.com/lib.tgz') } } }, { 'lib@https://example.com/lib.tgz': {} }, '9.0', { 'lib@https://example.com/lib.tgz': { version: '' } })],

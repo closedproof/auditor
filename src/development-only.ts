@@ -55,6 +55,9 @@ function splitKey(entry: string): { key: string; name: string; version: string; 
   const key = open === -1 ? entry : entry.slice(0, open);
   const m = key.match(/^(@?[^@()\s]+)@([^()\s]+)$/);
   if (!m) throw new Unreadable();
+  // An "@" in the version is only ever part of an address, such as git+ssh://git@host/repo.
+  const versionAt = (m[2] as string).indexOf('@');
+  if (versionAt !== -1 && !(m[2] as string).slice(0, versionAt).includes(':')) throw new Unreadable();
   // What follows must be bracketed groups and nothing else, each one closed, up to the end.
   let depth = 0;
   for (const character of open === -1 ? '' : entry.slice(open)) {
@@ -108,10 +111,15 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
         if (!Object.hasOwn(importers, posix.normalize(posix.join(folder, version.slice('link:'.length))))) throw new Unreadable();
         return null;
       }
-      if (Object.hasOwn(snapshots, `${name}@${version}`)) return `${name}@${version}`;
-      // Installed under another name: the version is then the real "name@version".
-      if (Object.hasOwn(snapshots, version)) return version;
-      throw new Unreadable();
+      // pnpm's own rule, so a decoy entry cannot send this reader somewhere pnpm does
+      // not go. A dependency installed under another name has the real "name@version"
+      // as its version: it starts with "@", or has an "@" before any ":" or "(".
+      const at = version.indexOf('@');
+      const comesFirst = (other: number) => other === -1 || at < other;
+      const isRealName = at === 0 || (at !== -1 && comesFirst(version.indexOf(':')) && comesFirst(version.indexOf('(')));
+      const entry = isRealName ? version : `${name}@${version}`;
+      if (!Object.hasOwn(snapshots, entry)) throw new Unreadable();
+      return entry;
     };
 
     /** Every lockfile entry reached from the given dependency groups of every folder. */
