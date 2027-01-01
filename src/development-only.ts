@@ -44,8 +44,18 @@ function mapping(value: unknown): Record<string, unknown> {
   return value;
 }
 
-// pnpm keeps one entry per set of peers: "name@1.0.0(peer@2.0.0)" is the package name@1.0.0.
-const withoutPeers = (key: string) => (key.includes('(') ? key.slice(0, key.indexOf('(')) : key);
+/**
+ * Splits a lockfile entry's key. pnpm keeps one entry per set of peers, so
+ * "name@1.0.0(peer@2.0.0)" is the package name@1.0.0. Brackets anywhere else are
+ * not something pnpm writes, and are refused so that no two readers can split a
+ * key differently.
+ */
+function splitKey(entry: string): { key: string; name: string; version: string } {
+  const m = entry.match(/^((@?[^@()\s]+)@([^()\s]+))(\(.*\))?$/);
+  if (!m) throw new Unreadable();
+  const [, key, name, version] = m as unknown as [string, string, string, string];
+  return { key, name, version };
+}
 
 /**
  * The packages ("name@version") in the pnpm lockfile at the top of the repository
@@ -129,12 +139,10 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
      * real version is recorded beside it.
      */
     const reportedAs = (entry: string): string => {
-      const key = withoutPeers(entry);
-      const at = key.indexOf('@', 1);
-      if (at === -1) throw new Unreadable();
-      const [name, inKey] = [key.slice(0, at), key.slice(at + 1)];
-      const recorded = Object.hasOwn(packages, key) ? packages[key] : {};
-      if (!isMapping(recorded) || Object.keys(recorded).some((field) => !PACKAGE_KEYS.includes(field))) throw new Unreadable();
+      const { key, name, version: inKey } = splitKey(entry);
+      // Every package that is reached must be described.
+      const recorded = Object.hasOwn(packages, key) ? packages[key] : undefined;
+      if (!isMapping(recorded)) throw new Unreadable();
       // The entry may repeat its name and give its version. Anything that disagrees
       // with the key could make the scanner and this reader see two different packages.
       if (recorded.name !== undefined && recorded.name !== name) throw new Unreadable();
@@ -148,6 +156,10 @@ export function developmentOnlyPackages(pnpmLock: string | null, treeEntries: st
       return `${name}@${recorded.version}`;
     };
 
+    // Checked for every description, reached or not, so it does not matter which one another reader pairs with an entry.
+    for (const described of Object.values(packages)) {
+      if (!isMapping(described) || Object.keys(described).some((field) => !PACKAGE_KEYS.includes(field))) throw new Unreadable();
+    }
     // A folder entry with a key pnpm does not write could hold dependencies that are never followed here.
     for (const importer of Object.values(importers)) {
       if (!isMapping(importer) || Object.keys(importer).some((key) => !IMPORTER_KEYS.includes(key))) throw new Unreadable();

@@ -12,7 +12,12 @@ const lockfile = (
   snapshots: Record<string, unknown>,
   lockfileVersion = '9.0',
   packages: Record<string, unknown> = {},
-) => stringify({ lockfileVersion, importers, packages, snapshots });
+) => {
+  // pnpm describes every package once, whatever peers it was installed with. A test
+  // passes its own description to change one, or undefined to leave one out.
+  const described = Object.fromEntries(Object.keys(snapshots).map((key) => [key.replace(/\(.*$/, ''), { resolution: { integrity: 'sha512-x' } }]));
+  return stringify({ lockfileVersion, importers, packages: { ...described, ...packages }, snapshots });
+};
 
 const product = lockfile(
   { '.': { dependencies: { app: dep('1.0.0') }, devDependencies: { builder: dep('2.0.0') } } },
@@ -108,6 +113,9 @@ test.each([
   ['a YAML merge key, which pnpm never writes', lockfile({ '.': { devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {} }, '9.0', { 'builder@2.0.0': { '<<': { version: '3.0.0' } } })],
   ['dependencies written in the wrong section, where pnpm would still follow them', lockfile({ '.': { dependencies: { app: dep('1.0.0') }, devDependencies: { builder: dep('2.0.0') } } }, { 'app@1.0.0': {}, 'builder@2.0.0': {} }, '9.0', { 'app@1.0.0': { dependencies: { builder: '2.0.0' } } })],
   ['a package description that is not a list of fields', lockfile({ '.': { dependencies: { app: dep('1.0.0') } } }, { 'app@1.0.0': {} }, '9.0', { 'app@1.0.0': 'anything' })],
+  ['a package that is not described', lockfile({ '.': { dependencies: { app: dep('1.0.0') } } }, { 'app@1.0.0': {} }, '9.0', { 'app@1.0.0': undefined })],
+  ['dependencies written in the wrong section of a package nothing asks for', lockfile({ '.': { devDependencies: { builder: dep('2.0.0') } } }, { 'builder@2.0.0': {} }, '9.0', { 'other@1.0.0': { dependencies: { builder: '2.0.0' } } })],
+  ['a package entry with brackets that are not a list of peers', lockfile({ '.': { dependencies: { 'app(x)': dep('1.0.0') } } }, { 'app(x)@1.0.0': {} }, '9.0', { 'app(x)@1.0.0': {}, app: {} })],
   ['a package recorded under a different name', lockfile({ '.': { dependencies: { harmless: dep('1.0.0') } } }, { 'harmless@1.0.0': {} }, '9.0', { 'harmless@1.0.0': { name: 'lodash', version: '4.17.20' } })],
   ['a package recorded under a different version', lockfile({ '.': { dependencies: { lib: dep('1.0.0') } } }, { 'lib@1.0.0': {} }, '9.0', { 'lib@1.0.0': { version: '2.0.0' } })],
   ['a recorded version that is not a version', lockfile({ '.': { dependencies: { lib: dep('https://example.com/lib.tgz') } } }, { 'lib@https://example.com/lib.tgz': {} }, '9.0', { 'lib@https://example.com/lib.tgz': { version: '' } })],
