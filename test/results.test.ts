@@ -81,3 +81,15 @@ test('the report carries a random value so its public hash cannot be guessed fro
   expect(x.resultsJson).not.toContain('n'.repeat(64));
   expect(buildResults(meta, outcomes, 'm'.repeat(64)).results.privateReport.sha256).not.toBe(x.results.privateReport.sha256);
 });
+
+test('an accepted result is shown as its own word in the summary', () => {
+  const accepted = checkSecrets({
+    json: fixture('gitleaks-fake-product.json'),
+    exitCode: 0,
+    version: '8.30.1',
+    ignoreFile: '816f0af0a053955a04089f710c21dbfae0579459:config/deploy.pem:private-key:1\n',
+    unreadMerges: '',
+  });
+  const md = renderSummary(buildResults(meta, [accepted], 'n'.repeat(64)).results);
+  expect(md).toContain('| Accepted | No secrets committed to the repository | 1 found, 1 accepted by the vendor |');
+});

@@ -1,4 +1,5 @@
-export type CheckResult = 'pass' | 'fail' | 'unsure' | 'error';
+/** `accepted`: findings exist, and the vendor has openly accepted every one of them. Not a pass. */
+export type CheckResult = 'pass' | 'fail' | 'accepted' | 'unsure' | 'error';
 
 /** One line of the public results file. Counts only, never details. */
 export interface Check {

@@ -25,10 +25,11 @@ Secret values are in neither file. The secret scanner is run with redaction on.
 
 Each check has an `id`, a `title`, a `kind` (always `rule` in this version: a fixed rule, not a judgement), a `result`, a one-line `summary`, `counts`, and the `tool` that produced it with its version.
 
-A result is one of four words.
+A result is one of five words.
 
-- `pass`: the check ran and found nothing, or nothing the vendor has not openly accepted. Accepted findings are counted in `counts`, so read the counts as well as the word. Only the secrets check lets a vendor accept a finding.
+- `pass`: the check ran and found nothing.
 - `fail`: the check ran and found something.
+- `accepted`: the check found something, and the vendor has openly accepted every finding. The numbers are in `counts`. This is not a pass. Only the secrets check can give it.
 - `unsure`: the check could not tell. This is never counted as a pass.
 - `error`: the check did not finish. This is never counted as a pass.
 
@@ -44,7 +45,7 @@ The vendor's own osv-scanner settings file is not used, and a `.gitignore` entry
 
 Runs gitleaks with its standard rules over the full history of the audited commit, including changes made by hand inside a merge. Other branches are not read, so the result depends on the audited commit alone. The vendor's own gitleaks settings file, inline allow comments and git attributes are not honoured.
 
-A vendor can accept a finding by listing its fingerprint in a `.gitleaksignore` file. The auditor does not let the scanner apply that file. It counts the accepted findings itself and publishes the number, so a vendor can accept a finding but never silently. `counts.found` is everything the scanner found and `counts.accepted` is how many the vendor accepted. The check passes when every finding has been accepted.
+A vendor can accept a finding by listing its fingerprint in a `.gitleaksignore` file. The auditor does not let the scanner apply that file. It counts the accepted findings itself and publishes the number, so a vendor can accept a finding but never silently. `counts.found` is everything the scanner found and `counts.accepted` is how many the vendor accepted. When every finding has been accepted the result is `accepted`, not `pass`.
 
 Git can show what was added by hand inside a merge of two branches, but not inside a merge of three or more. If the history has one of those and nothing else was found, the result is unsure.
 
@@ -54,10 +55,13 @@ Looks for code the product depends on that does not come from the audited commit
 
 - Packages in the pnpm lockfile that are fetched from a git repository or a download address.
 - Workspace packages and linked folders whose `package.json` is not an ordinary file in the audited commit. That covers a folder outside the repository, a folder git ignores, and a folder reached through a symlink.
-- Git submodules, as git itself lists them.
 - Package registries other than the public npm registry set in `.npmrc`.
 
-Anything found is a fail, and is listed by name in `notAudited`. The result is unsure when there is no pnpm lockfile, when the lockfile version is one the auditor does not read, when `.npmrc` has a line the auditor cannot read, when `pnpm-workspace.yaml` has registry settings, or when one of those three files is a symlink or has a twin whose name differs only by case.
+Anything found is a fail, and is listed by name in `notAudited`.
+
+Git submodules, as git itself lists them, are also listed in `notAudited` and counted in `counts.submodules`, and the summary says how many there are. A submodule does not change the result by itself: many hold documents or test data, and the auditor cannot yet read them to tell. A reader who sees one listed should ask the vendor what is in it.
+
+The result is unsure when there is no pnpm lockfile, when the lockfile version is one the auditor does not read, when `.npmrc` has a line the auditor cannot read, when `pnpm-workspace.yaml` has registry settings, or when one of those three files is a symlink or has a twin whose name differs only by case.
 
 ## How to check a result
 

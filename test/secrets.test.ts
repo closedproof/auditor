@@ -51,9 +51,9 @@ test('one finding fails', () => {
   ]);
 });
 
-test('a finding the vendor accepted passes, and the count is kept', () => {
+test('findings the vendor accepted get their own result, not a pass, and the count is kept', () => {
   expect(run([a], a.Fingerprint + '\n').check).toMatchObject({
-    result: 'pass',
+    result: 'accepted',
     summary: '1 found, 1 accepted by the vendor',
     counts: { found: 1, accepted: 1 },
   });

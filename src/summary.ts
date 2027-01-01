@@ -1,6 +1,12 @@
 import type { CheckResult, Results } from './types.ts';
 
-const LABEL: Record<CheckResult, string> = { pass: 'Pass', fail: 'Fail', unsure: 'Unsure', error: 'Error' };
+const LABEL: Record<CheckResult, string> = {
+  pass: 'Pass',
+  fail: 'Fail',
+  accepted: 'Accepted',
+  unsure: 'Unsure',
+  error: 'Error',
+};
 
 /** Markdown for the run page, so a vendor sees exactly what the public results say. */
 export function renderSummary(results: Results): string {

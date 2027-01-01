@@ -18,7 +18,7 @@ type Input = Parameters<typeof checkOutsideCode>[0];
 const run = (input: Partial<Input>) =>
   checkOutsideCode({ pnpmLock: clean, treeEntries: '', npmrc: null, pnpmWorkspace: null, ...input });
 
-test('lists packages and submodules that come from outside, and fails', () => {
+test('packages from outside fail the check, and a submodule is listed beside them', () => {
   const o = run({ pnpmLock: outside, treeEntries: rootPackage + gitlink });
   expect(o.check).toMatchObject({
     id: 'code/outside-code',
@@ -26,7 +26,7 @@ test('lists packages and submodules that come from outside, and fails', () => {
     result: 'fail',
     tool: null,
     title: 'Dependencies come only from the audited commit or a public registry',
-    summary: '2 packages and 1 submodule come from outside',
+    summary: '2 packages come from outside. 1 submodule not audited',
     counts: { packages: 2, submodules: 1, registries: 0 },
   });
   expect(o.notAudited).toEqual([
@@ -61,10 +61,16 @@ test('no pnpm lockfile is unsure', () => {
   });
 });
 
-test('a submodule alone still fails', () => {
-  expect(run({ pnpmLock: null, treeEntries: gitlink }).check).toMatchObject({
-    result: 'fail',
-    summary: '1 submodule comes from outside',
+test('a submodule is listed as not audited but does not change the result', () => {
+  expect(run({ treeEntries: gitlink })).toMatchObject({
+    check: { result: 'pass', summary: 'None. 1 submodule not audited', counts: { packages: 0, submodules: 1, registries: 0 } },
+    notAudited: [{ kind: 'submodule', name: 'vendor/sync-engine' }],
+  });
+  const two = gitlink + gitlink.replace('sync-engine', 'docs');
+  expect(run({ treeEntries: two }).check.summary).toBe('None. 2 submodules not audited');
+  expect(run({ pnpmLock: null, treeEntries: gitlink })).toMatchObject({
+    check: { result: 'unsure' },
+    notAudited: [{ kind: 'submodule', name: 'vendor/sync-engine' }],
   });
 });
 
@@ -197,7 +203,7 @@ test('registry settings in the workspace file are not read yet, so the check is 
 
 test('everything found is listed together', () => {
   const o = run({ pnpmLock: outside, treeEntries: rootPackage + gitlink, npmrc: '@acme:registry=https://npm.acme.example/\n' });
-  expect(o.check.summary).toBe('2 packages, 1 submodule and 1 registry come from outside');
+  expect(o.check.summary).toBe('2 packages and 1 registry come from outside. 1 submodule not audited');
 });
 
 // The cases below are ways a vendor could word a file so a naive reader misses it.
@@ -257,7 +263,7 @@ test('addresses are recorded without any sign-in details', () => {
 
 test('the whole list from git is read, and ordinary files in it are ignored', () => {
   const whole = `100644 blob ${HASH}\tREADME.md\0${gitlink}100755 blob ${HASH}\tbin/run\0`;
-  expect(run({ treeEntries: whole }).check).toMatchObject({ result: 'fail', summary: '1 submodule comes from outside' });
+  expect(run({ treeEntries: whole }).check).toMatchObject({ result: 'pass', summary: 'None. 1 submodule not audited' });
   expect(run({ treeEntries: `100644 blob ${HASH}\tREADME.md\0` }).check.result).toBe('pass');
   expect(run({ treeEntries: symlinkAt('docs/line\nbreak') }).check.result).toBe('pass');
 });
@@ -295,9 +301,9 @@ test('a dependency cannot borrow a built-in name to look as if it has an entry',
 });
 
 test('a symlinked settings file does not hide what else was found', () => {
-  expect(run({ treeEntries: symlinkAt('.npmrc') + gitlink }).check).toMatchObject({
+  expect(run({ pnpmLock: outside, treeEntries: rootPackage + symlinkAt('.npmrc') }).check).toMatchObject({
     result: 'fail',
-    summary: '1 submodule comes from outside',
+    summary: '2 packages come from outside',
   });
   const o = run({ treeEntries: symlinkAt('pnpm-lock.yaml'), npmrc: 'registry=https://npm.acme.example/\n' });
   expect(o.check).toMatchObject({ result: 'fail', summary: '1 registry comes from outside' });
