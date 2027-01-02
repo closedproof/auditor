@@ -134,8 +134,8 @@ The run summary and this command show the hub's answer:
 | `403` `{"status":"not-claimed"}` | Nobody has claimed this repository in the hub, or the account is not invited yet. |
 | `409` `{"status":"conflict"}` | A different signed result for the same run attempt is already stored. |
 | `413` or `422` `{"status":"rejected","reason":"..."}` | The hub did not accept the upload. `reason` says why. |
-| `500` `{"status":"error"}` | The hub had a problem of its own. Nothing was stored. |
-| `503` `{"status":"try-again"}` | The hub could not take it just now. Send it again later. |
+| `500` `{"status":"error"}` | The hub had a problem of its own and could not confirm that it stored the run. Send it again later. |
+| `503` `{"status":"try-again"}` | The hub could not finish handling it just now. Send it again later. |
 
 `results.json` and the signature file can each be up to 1 MB, and the whole upload up to 20 MB.
 
