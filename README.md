@@ -56,7 +56,7 @@ To never sign, write `sign: false` in the workflow file in place of the `sign:` 
 
 ## Signed runs are sent to the hub
 
-After signing, the run first sends only `results.json` and its signature to the Closed Proof hub, and asks whether the hub will take the run. The private report is sent only when the hub says yes. That needs the repository to be claimed in the hub by an invited account. For an unclaimed repository the run never sends the report, so it does not leave GitHub. No source code is sent. No key, token or password is used, because the hub checks the signature itself. An unsigned run sends nothing. A problem at the hub never fails your run. The run summary shows what the hub answered.
+After signing, the run first sends only `results.json` and its signature to the Closed Proof hub, and asks whether the hub will take the run. The private report is sent only when the hub says yes. That needs the repository to be claimed in the hub by an invited account. For an unclaimed repository the run never sends the report, so it does not leave GitHub. No source code is sent. No key, token or password is used, because the hub checks the signature itself. An unsigned run sends nothing. A problem at the hub never fails your run. The run summary says what was sent and what the hub answered, or that the hub did not answer.
 
 To run without sending, start the run by hand and untick "Send this run to the Closed Proof hub". To never send, write `upload: false` in the workflow file in place of the `upload:` line above.
 

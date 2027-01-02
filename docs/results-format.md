@@ -115,7 +115,7 @@ A signed run first sends only `results.json` and its signature `results.sigstore
 
 A vendor who wants signed runs but does not want them sent writes `upload: false` under `with:` in their calling workflow.
 
-To send a run by hand, download both artifacts of a signed run into one folder and run the command below. It is one request that skips the question, so the report goes with it. The hub makes every check itself.
+To send a run by hand, download both artifacts of a signed run into one folder and run the command below. It is one request that skips the question, so the report goes with it. The hub checks a run sent by hand in exactly the same way.
 
 ```
 curl --write-out '\n%{http_code}\n' \
@@ -125,11 +125,11 @@ curl --write-out '\n%{http_code}\n' \
   https://closedproof.com/api/runs
 ```
 
-The run summary and this command show the hub's answer:
+These are the hub's answers:
 
 | Answer | Meaning |
 | --- | --- |
-| `200` `{"status":"send"}` | From the question only. The hub would take this run, so the three files can be sent. |
+| `200` `{"status":"send"}` | From the question only. The hub would take this run. The run acts on this answer and does not print it. |
 | `201` `{"status":"stored"}` | From the upload only. The hub stored the run. |
 | `200` `{"status":"already-stored"}` | The hub already had this run. |
 | `403` `{"status":"not-claimed"}` | Nobody has claimed this repository in the hub, or the account is not invited yet. |

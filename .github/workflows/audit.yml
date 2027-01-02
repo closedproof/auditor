@@ -230,7 +230,7 @@ jobs:
       - name: Send the run to the hub
         if: env.SIGN == 'true' && env.UPLOAD == 'true'
         continue-on-error: true
-        timeout-minutes: 4
+        timeout-minutes: 5
         working-directory: ${{ runner.temp }}
         run: |
           answer="$RUNNER_TEMP/hub-answer.txt"
