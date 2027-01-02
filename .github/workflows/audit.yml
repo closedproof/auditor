@@ -9,6 +9,10 @@ on:
         description: Sign the results to the public Sigstore log. Set to false to run without signing.
         type: boolean
         default: true
+      upload:
+        description: Send signed runs to the Closed Proof hub. Set to false to send nothing.
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -37,6 +41,7 @@ jobs:
       # A vendor who does not want that record writes "sign: false" under "with:" in
       # their calling workflow, so the choice is in the one file that sets the audit up.
       SIGN: ${{ inputs.sign }}
+      UPLOAD: ${{ inputs.upload }}
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
       OSV_SCANNER_VERSION: 2.8.1
@@ -202,8 +207,13 @@ jobs:
             node "$GITHUB_WORKSPACE/auditor/src/cli.ts" --subject "$GITHUB_WORKSPACE/subject" --raw raw --out out
           if [ "$SIGN" != "true" ]; then
             {
-              echo "> **Not signed.** The calling workflow sets \`sign: false\`, so nothing left GitHub. This summary and the run's files can be seen by anyone who can read this repository. These results prove nothing to anyone else."
+              echo "> **Not signed.** The calling workflow sets \`sign: false\`, so nothing left GitHub. Nothing was sent to the Closed Proof hub. This summary and the run's files can be seen by anyone who can read this repository. These results prove nothing to anyone else."
               echo "> To sign runs, remove that line from the calling workflow and run again."
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$UPLOAD" != "true" ]; then
+            {
+              echo "> **Not sent to the hub.** The calling workflow sets \`upload: false\`, so this run was not sent to the Closed Proof hub."
               echo
             } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -216,6 +226,27 @@ jobs:
         if: env.SIGN == 'true'
         working-directory: ${{ runner.temp }}/out
         run: cosign sign-blob --yes --bundle results.sigstore.json results.json
+
+      - name: Send the run to the hub
+        if: env.SIGN == 'true' && env.UPLOAD == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        working-directory: ${{ runner.temp }}
+        run: |
+          answer=$(curl --silent --show-error --max-time 30 --retry 2 --retry-all-errors \
+            --write-out '\n%{http_code}' \
+            -F "results=@out/results.json" \
+            -F "bundle=@out/results.sigstore.json" \
+            -F "report=@out/report.json" \
+            https://closedproof.com/api/runs) || answer="no answer from the hub"
+          {
+            echo "### Sent to the Closed Proof hub"
+            echo "Three files were sent: results.json, its signature, and the private report."
+            echo "The hub answered:"
+            echo '```'
+            echo "$answer"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

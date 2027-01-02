@@ -19,6 +19,10 @@ on:
         description: Sign this run to the public log
         type: boolean
         default: true
+      upload:
+        description: Send this run to the Closed Proof hub
+        type: boolean
+        default: true
   push:
     tags: ['v*']
 permissions: {}
@@ -30,12 +34,13 @@ jobs:
     uses: closedproof/auditor/.github/workflows/audit.yml@<40 character commit hash>
     with:
       sign: ${{ github.event_name != 'workflow_dispatch' || inputs.sign }}
+      upload: ${{ github.event_name != 'workflow_dispatch' || inputs.upload }}
 ```
 
 Each run leaves two artifacts:
 
 - `closedproof-results`: the public results file and its signature.
-- `closedproof-private-report`: where each finding is. This one stays with you.
+- `closedproof-private-report`: where each finding is. This one is private. A signed run also sends it to the Closed Proof hub, unless you turn that off.
 
 A failing check never fails your workflow run. The audit reports, it does not block.
 
@@ -43,11 +48,17 @@ A failing check never fails your workflow run. The audit reports, it does not bl
 
 Each run signs its results to the public Sigstore log, from the first one. That gives you a history you can prove later: show anyone a past result and they can check it was really produced then.
 
-Signing does not show anyone what was found. The summary and both files stay on the run page, where only people who can read the repository can see them, until you hand them to someone. The log entry cannot be removed. It records your repository's name and that it is private, the branch and the commit, the name of your workflow and its file, which run it was and the time, and a hash of the results that cannot be guessed.
+Signing does not show anyone what was found. The summary and both files are on the run page, where only people who can read the repository can see them. The log entry cannot be removed. It records your repository's name and that it is private, the branch and the commit, the name of your workflow and its file, which run it was and the time, and a hash of the results that cannot be guessed.
 
 To try a run without that record, start it by hand from the Actions tab and untick "Sign this run to the public log". The run does every check but signs nothing, and proves nothing to anyone else.
 
 To never sign, write `sign: false` in the workflow file in place of the `sign:` line above.
+
+## Signed runs are sent to the hub
+
+After signing, the run sends three files to the Closed Proof hub: `results.json`, its signature and the private report. No source code is sent. No key, token or password is used, because the hub checks the signature itself. An unsigned run sends nothing. A problem at the hub never fails your run. The run summary shows what the hub answered.
+
+To run without sending, start the run by hand and untick "Send this run to the Closed Proof hub". To never send, write `upload: false` in the workflow file in place of the `upload:` line above.
 
 ## What it checks
 
