@@ -230,30 +230,45 @@ jobs:
       - name: Send the run to the hub
         if: env.SIGN == 'true' && env.UPLOAD == 'true'
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 4
         working-directory: ${{ runner.temp }}
         run: |
           answer="$RUNNER_TEMP/hub-answer.txt"
-          if status=$(curl --silent --show-error --max-time 30 --retry 2 --retry-all-errors --retry-max-time 90 \
-            --output "$answer" --write-out '%{http_code}' \
-            -F "results=@out/results.json" \
-            -F "bundle=@out/results.sigstore.json" \
-            -F "report=@out/report.json" \
+          ask() {
+            curl --silent --show-error --max-time 30 --retry 2 --retry-all-errors --retry-max-time 90 \
+              --output "$answer" --write-out '%{http_code}' "$@"
+          }
+          shown() { echo '```'; echo "$status"; head -c 2000 "$answer" || true; echo; echo '```'; }
+
+          # First only the results and the signature. The private report is sent only if the hub asks for it.
+          if ! status=$(ask -F "results=@out/results.json" -F "bundle=@out/results.sigstore.json" \
+            https://closedproof.com/api/runs/check); then
+            {
+              echo "### No answer from the Closed Proof hub"
+              echo "The run asked the hub whether it would take this run, sending only results.json and its signature. The hub did not answer, so the private report was not sent. This does not change the audit's result."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$status" != 200 ] || [ "$(jq -r '.status' "$answer" 2>/dev/null)" != send ]; then
+            {
+              echo "### The private report was not sent to the Closed Proof hub"
+              echo "The run asked the hub first, sending only results.json and its signature. The hub did not ask for the rest. It answered:"
+              shown
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if status=$(ask -F "results=@out/results.json" -F "bundle=@out/results.sigstore.json" -F "report=@out/report.json" \
             https://closedproof.com/api/runs); then
             {
               echo "### Sent to the Closed Proof hub"
               echo "Three files were sent: results.json, its signature, and the private report."
               echo "The hub answered:"
-              echo '```'
-              echo "$status"
-              head -c 2000 "$answer" || true
-              echo
-              echo '```'
+              shown
             } >> "$GITHUB_STEP_SUMMARY"
           else
             {
               echo "### No answer from the Closed Proof hub"
-              echo "The run tried to send three files: results.json, its signature, and the private report. The hub did not answer, so it may not have received them. This does not change the audit's result."
+              echo "The hub asked for the run, and the run tried to send three files: results.json, its signature, and the private report. The hub did not answer, so it may not have received them. This does not change the audit's result."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 

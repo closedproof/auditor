@@ -3,7 +3,7 @@
 An audit produces two files.
 
 - `results.json` is public. It is the file that gets signed. It holds counts, and the names of anything the product depends on that the audit did not read.
-- `report.json` is private. It says where each finding is: which package, which file and line, which commit. A signed run sends it to the Closed Proof hub unless the vendor turns that off (see "Signed and unsigned runs"). The results file carries its SHA-256 hash, so if a vendor shows you the report you can confirm it is the one the audit produced. The report holds a random value, so the public hash cannot be used to guess what is in it.
+- `report.json` is private. It says where each finding is: which package, which file and line, which commit. A signed run sends it to the Closed Proof hub if the hub asks for it, unless the vendor turns sending off (see "Signed and unsigned runs"). The results file carries its SHA-256 hash, so if a vendor shows you the report you can confirm it is the one the audit produced. The report holds a random value, so the public hash cannot be used to guess what is in it.
 
 Secret values are in neither file. The secret scanner is run with redaction on.
 
@@ -111,11 +111,11 @@ Signed and unsigned runs share one count of run numbers, and a vendor need not s
 
 ### Sending to the hub
 
-A signed run sends three files to the Closed Proof hub: `results.json`, its signature `results.sigstore.json`, and the private `report.json`. No source code is sent. No key, token or password is used or needed, because the hub checks the signature itself. An unsigned run sends nothing. A problem at the hub never fails the run.
+A signed run first sends only `results.json` and its signature `results.sigstore.json` to `https://closedproof.com/api/runs/check`, and asks whether the Closed Proof hub will take the run. Only when the hub answers `send` does the run send three files to `https://closedproof.com/api/runs`: those two and the private `report.json`. That needs the repository to be claimed in the hub by an invited account. For an unclaimed repository the run never sends the report, so it does not leave GitHub. If the hub does not answer the question, the report is not sent. No source code is sent. No key, token or password is used or needed, because the hub checks the signature itself. An unsigned run sends nothing. A problem at the hub never fails the run.
 
 A vendor who wants signed runs but does not want them sent writes `upload: false` under `with:` in their calling workflow.
 
-To send a run by hand, download both artifacts of a signed run into one folder and run:
+To send a run by hand, download both artifacts of a signed run into one folder and run the command below. It is one request that skips the question, so the report goes with it. The hub makes every check itself.
 
 ```
 curl --write-out '\n%{http_code}\n' \
@@ -129,15 +129,18 @@ The run summary and this command show the hub's answer:
 
 | Answer | Meaning |
 | --- | --- |
-| `201` `{"status":"stored"}` | The hub stored the run. |
+| `200` `{"status":"send"}` | From the question only. The hub would take this run, so the three files can be sent. |
+| `201` `{"status":"stored"}` | From the upload only. The hub stored the run. |
 | `200` `{"status":"already-stored"}` | The hub already had this run. |
 | `403` `{"status":"not-claimed"}` | Nobody has claimed this repository in the hub, or the account is not invited yet. |
 | `409` `{"status":"conflict"}` | A different signed result for the same run attempt is already stored. |
-| `413` or `422` `{"status":"rejected","reason":"..."}` | The hub did not accept the upload. `reason` says why. |
-| `500` `{"status":"error"}` | The hub had a problem of its own and could not confirm that it stored the run. Send it again later. |
+| `413` or `422` `{"status":"rejected","reason":"..."}` | The hub did not accept what was sent. `reason` says why. |
+| `429` `{"status":"quota","reason":"..."}` | The account is over a limit. `runs-per-day`: the repository already has 200 stored runs in the last 24 hours. `storage`: the account's stored files would pass 1 GB. |
+| `429` `{"status":"slow-down"}` | One sender made more than about 300 requests in a minute. Try again a minute later. |
+| `500` `{"status":"error"}` | The hub had a problem of its own. After an upload, it could not confirm that it stored the run. Send it again later. |
 | `503` `{"status":"try-again"}` | The hub could not finish handling it just now. Send it again later. |
 
-`results.json` and the signature file can each be up to 1 MB, and the whole upload up to 20 MB.
+`results.json` and the signature file can each be up to 256 KB, and the report up to 2 MB.
 
 ## How to check a result
 
