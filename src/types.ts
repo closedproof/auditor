@@ -50,7 +50,7 @@ export interface Results extends RunMeta {
   privateReport: { sha256: string };
 }
 
-/** The private report. It stays with the vendor. The results file names its hash. */
+/** The private report. A signed run sends it to the Closed Proof hub unless the calling workflow sets `upload: false` or `sign: false`. The results file names its hash. */
 export interface Report {
   schema: 'closedproof.report/v0';
   nonce: string;
