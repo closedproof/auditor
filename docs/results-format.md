@@ -103,7 +103,7 @@ The result is unsure when there is no pnpm lockfile, when the lockfile version i
 
 ## Signed and unsigned runs
 
-Every run is signed unless the vendor turns signing off. The signature goes to the public Sigstore log, which records the vendor's repository and whether it is private, the branch and the commit, the name of the calling workflow and its file, which run it was and the time, and a hash of `results.json`. The hash cannot be used to guess the results, because the results carry the hash of the private report, which holds a random value. So a signed run shows the world that an audit happened, and nothing about what it found. The log does not show anyone the results themselves.
+Every run is signed unless the vendor turns signing off. The signature goes to the public Sigstore log, which records the vendor's repository and whether it is private, the branch and the commit, the name of the calling workflow and its file, which run it was and the time, and a hash of `results.json`. The hash cannot be used to guess the results, because the results carry the hash of the private report, which holds a random value. So a signed run shows the world that an audit happened, and nothing about what it found.
 
 A vendor turns signing off by writing `sign: false` under `with:` in their calling workflow. Every check still runs and the vendor gets the same `results.json` and `report.json`, but nothing is signed and nothing leaves GitHub. Nothing is sent to the Closed Proof hub. An unsigned results file proves nothing to anyone but the vendor: a result counts only with its signature.
 
@@ -134,6 +134,7 @@ The run summary and this command show the hub's answer:
 | `403` `{"status":"not-claimed"}` | Nobody has claimed this repository in the hub, or the account is not invited yet. |
 | `409` `{"status":"conflict"}` | A different signed result for the same run attempt is already stored. |
 | `413` or `422` `{"status":"rejected","reason":"..."}` | The hub did not accept the upload. `reason` says why. |
+| `500` `{"status":"error"}` | The hub had a problem of its own. Nothing was stored. |
 | `503` `{"status":"try-again"}` | The hub could not take it just now. Send it again later. |
 
 `results.json` and the signature file can each be up to 1 MB, and the whole upload up to 20 MB.

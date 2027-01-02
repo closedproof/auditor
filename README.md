@@ -48,7 +48,7 @@ A failing check never fails your workflow run. The audit reports, it does not bl
 
 Each run signs its results to the public Sigstore log, from the first one. That gives you a history you can prove later: show anyone a past result and they can check it was really produced then.
 
-Signing does not show anyone what was found. The summary and both files are on the run page, where only people who can read the repository can see them. The log entry cannot be removed. It records your repository's name and that it is private, the branch and the commit, the name of your workflow and its file, which run it was and the time, and a hash of the results that cannot be guessed.
+Signing does not show anyone what was found. The summary and both files are on the run page, where only people who can read the repository can see them. A signed run also sends both files and the signature to the Closed Proof hub: see [Signed runs are sent to the hub](#signed-runs-are-sent-to-the-hub). The log entry cannot be removed. It records your repository's name and that it is private, the branch and the commit, the name of your workflow and its file, which run it was and the time, and a hash of the results that cannot be guessed.
 
 To try a run without that record, start it by hand from the Actions tab and untick "Sign this run to the public log". The run does every check but signs nothing, and proves nothing to anyone else.
 
